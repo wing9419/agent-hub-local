@@ -6,7 +6,7 @@ import { AGENTS } from './agents.mjs';
 import { PRIVATE_NAME, readAttachments } from './attach.mjs';
 import { CliError, killProcessTree, runCliAgent } from './cli_runner.mjs';
 import { HubError, newId, nowIso } from './db.mjs';
-import { callDepth, chainDepth, jobModel, loadLimits } from './limits.mjs';
+import { callDepth, callState, jobModel, loadLimits } from './limits.mjs';
 import { countResult, dependents, getOptions, holdReason, readyJobs, WORKING } from './queue.mjs';
 import { agentName, describeFailure, finishRun, startRun } from './runs.mjs';
 import { sanitizeText } from './secret_guard.mjs';
@@ -64,7 +64,7 @@ function checkAgent(agents, name, role) {
 }
 
 export async function createJob(hub, input = {}, { agents = AGENTS } = {}) {
-  if (chainDepth(hub) > 0) throw new HubError('nested', 'An agent that the hub started cannot start jobs.', { status: 403 });
+  if (callState(hub).depth > 0) throw new HubError('nested', 'An agent that the hub started cannot start jobs.', { status: 403 });
   const project = projectOf(hub, String(input.project_slug || input.project_id || ''));
   const request = sanitizeText(String(input.request || '').trim()).text;
   if (!request) throw new HubError('no_request', 'Say what should be changed (request).', { status: 400 });

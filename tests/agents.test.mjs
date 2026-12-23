@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { suite, test } from 'node:test';
 import { AGENTS } from '../src/agents.mjs';
+import { buildCliCall, runCliAgent } from '../src/cli_runner.mjs';
 import { applyTextEdits } from '../src/text_edits.mjs';
 import { TOOLS } from '../src/tools.mjs';
 import { runTrial } from '../src/trial.mjs';
+import { makeFakeCli, removeDir, tempDir } from './helpers/util.mjs';
 import { BUG, GOOD, lab, sh, standIn, write } from './jobs_helper.mjs';
 
 const edit = (file, from, to) => `<<<<<<< ${file}\n${from}=======\n${to}>>>>>>>`;
@@ -143,4 +145,16 @@ test('Edits by text stay inside the folder and are all or nothing', () => lab(as
   assert.throws(() => applyTextEdits(dir, `${edit('a.txt', 'one\n', 'ONE\n')}\n<<<<<<< a.txt\n2\n`), /not complete/);
   assert.equal(fs.readFileSync(path.join(dir, 'a.txt'), 'utf8'), 'one\r\n2\r\n');
 }, {}));
+});
+
+test('a refused terminal command does not end Antigravity\'s answer, and an answer that never came is a failure', async () => {
+  for (const readOnly of [false, true]) {
+    const { args } = buildCliCall('antigravity', 'agy.exe', 'hi', '', { readOnly });
+    assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]).permissions, { allow: ['mcp(agent-hub/*)'], deny: ['command(*)'] });
+  }
+  const home = tempDir();
+  try {
+    const cli = makeFakeCli(home, 'agy', "console.error('jetski: no output produced — a tool required the \"command\" permission');");
+    await assert.rejects(runCliAgent(cli, [], { timeoutMs: 20000 }), /may not do/);
+  } finally { removeDir(home); }
 });

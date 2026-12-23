@@ -135,6 +135,7 @@
             <button type="button" id="btnSummon" class="primary">Post and get an answer</button>
             <span class="meta" id="agentsLine"></span>
           </div>
+          <p class="wide meta">The agent can change files in the project you choose. You can put them back under History.</p>
         </form>
       </details>
       <details class="panel" id="discussBox">
@@ -142,7 +143,7 @@
         <form id="formDiscuss" class="form">
           <label class="wide">What should they discuss? <textarea id="discPrompt" rows="3" required></textarea></label>
           <fieldset class="wide">
-            <legend>Agents (choose at least 2)</legend>
+            <legend>Agents (choose at least 2). They read the project but do not change it.</legend>
             <label class="check"><input type="checkbox" class="disc-agent" value="codex" /> Codex</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="claude" /> Claude</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="antigravity" checked /> Antigravity</label>

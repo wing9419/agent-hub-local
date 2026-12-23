@@ -9,9 +9,11 @@ import { detectAvailableAgents, runDiscussion, summonAgent } from './summon.mjs'
 import { AGENTS } from './agents.mjs';
 import { getOptions, holdReason, setOptions, summary } from './queue.mjs';
 import { createJob, decidePlan, getJob, getTrial, jobDiff, JobRunner, jobSettings, listJobs, setJobSettings } from './jobs.mjs';
+import { putBack } from './restore.mjs';
 import { runTrial } from './trial.mjs';
 import { getRun, listRuns, requestCancel, sweepInterruptedRuns } from './runs.mjs';
 import { claimTask, inspectProjectGitState, loadSyncConfig, syncBoth, syncPull, syncPush } from './sync.mjs';
+import { reportWindow } from './windows.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -366,6 +368,11 @@ const server = http.createServer(async (req, res) => {
       return run ? json(res, 200, { ok: true, run }) : json(res, 404, { ok: false, error: 'Run not found.' });
     }
 
+    const filesMatch = pathname.match(/^\/api\/runs\/([a-zA-Z0-9_-]+)\/files$/);
+    if (filesMatch && method === 'POST') {
+      assertFromDashboard(req);
+      return json(res, 200, { ok: true, ...(await putBack(hub, filesMatch[1], (await readBody(req)).to)) });
+    }
     const cancelMatch = pathname.match(/^\/api\/runs\/([a-zA-Z0-9_-]+)\/cancel$/);
     if (cancelMatch && method === 'POST') {
       const ok = requestCancel(hub, cancelMatch[1]);
@@ -404,6 +411,7 @@ const server = http.createServer(async (req, res) => {
 
 sweepInterruptedRuns(hub);
 startDailyBackups(hub);
+reportWindow(hub);
 
 const closing = new AbortController();
 server.listen(PORT, HOST, () => {

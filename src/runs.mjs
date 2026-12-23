@@ -1,5 +1,6 @@
 import { AGENTS } from './agents.mjs';
 import { newId, nowIso } from './db.mjs';
+import { restoreInfo } from './restore.mjs';
 import { sanitizeText } from './secret_guard.mjs';
 import { truncateMarked } from './text.mjs';
 
@@ -182,5 +183,6 @@ export function getRun(hub, id) {
   const turns = row.kind === 'discussion'
     ? hub.db.prepare('SELECT * FROM agent_runs WHERE parent_id = ? ORDER BY created_at, rowid').all(row.id).map(publicRun)
     : undefined;
-  return { ...publicRun(row), ...(turns ? { turns } : {}) };
+  const restore = restoreInfo(hub, row.id);
+  return { ...publicRun(row), ...(turns ? { turns } : {}), ...(restore ? { restore } : {}) };
 }

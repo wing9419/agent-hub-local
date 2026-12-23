@@ -112,7 +112,7 @@ test('prompt text goes in by stdin, never through cmd.exe', async () => {
     assert.throws(() => buildCliCall('antigravity', 'agy.exe', 'x'.repeat(40000)), /too long/);
     const agy = buildCliCall('antigravity', 'agy.exe', 'hi').args;
     assert.deepEqual([...agy.slice(0, 2), ...agy.slice(-2)], ['--mode', 'accept-edits', '-p', 'hi']);
-    assert.deepEqual(JSON.parse(agy[3]), { permissions: { allow: ['mcp(agent-hub/*)'] } });
+    assert.deepEqual(JSON.parse(agy[3]), { permissions: { allow: ['mcp(agent-hub/*)'], deny: ['command(*)'] } });
     for (const t of ['codex', 'claude', 'grok', 'gemini', 'antigravity']) {
       assert.doesNotMatch(buildCliCall(t, 'x.exe', 'hi').args.join(' '), /dangerously|yolo|bypass|full-access|skip-permissions|always-approve/i, `${t} must not run with an approve everything option`);
     }

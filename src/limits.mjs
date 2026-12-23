@@ -43,14 +43,19 @@ export function callDepth() {
 
 const plainName = (n) => String(n || '').toLowerCase().split(':')[0].replace(/-(?:cli|code|build)$/, '');
 
-// How deep in a chain of calls this agent is. Codex and Grok do not pass the environment on to the hub, so the calls under way are followed back too.
-export function chainDepth(hub) {
-  const fresh = new Date(Date.now() - 120000).toISOString();
-  const calls = hub.db.prepare("SELECT target, from_agent FROM agent_runs WHERE dispatched = 1 AND status = 'pending' AND kind != 'job' AND heartbeat_at > ?").all(fresh)
-    .map((c) => ({ target: plainName(c.target), from: plainName(c.from_agent) }));
-  const depth = (who, seen) => Math.max(0, ...calls.filter((c) => c.target === who && !seen.includes(c.from)).map((c) => 1 + depth(c.from, [...seen, c.from])));
+// Was this agent itself called, how deep in a chain of calls, and may it only read? Calls it makes follow the same rules.
+// Claude passes the environment on to the hub. Codex and Grok do not, so for the others the calls under way are looked up too.
+export function callState(hub) {
+  const state = { depth: callDepth(), readOnly: process.env.AGENT_HUB_READ_ONLY === '1' };
   const me = plainName(hub.defaultAgent);
-  return Math.max(callDepth(), depth(me, [me]));
+  if (me === 'claude') return state;
+  const fresh = new Date(Date.now() - 120000).toISOString();
+  for (const c of hub.db.prepare("SELECT target, depth, read_only FROM agent_runs WHERE dispatched = 1 AND status = 'pending' AND kind != 'job' AND heartbeat_at > ?").all(fresh)) {
+    if (plainName(c.target) !== me) continue;
+    state.depth = Math.max(state.depth, c.depth);
+    state.readOnly ||= Boolean(c.read_only);
+  }
+  return state;
 }
 
 function startOfToday() {

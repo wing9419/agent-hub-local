@@ -8,8 +8,9 @@ import { readAttachments } from './attach.mjs';
 import { buildCliCall, CliError, MAX_ARG_PROMPT_CHARS, runCliAgent, safeModelName } from './cli_runner.mjs';
 import { HubError } from './db.mjs';
 import { checkOllamaOnline, DEFAULT_OLLAMA_MODEL, OLLAMA_URL, runOllamaAgent } from './ollama.mjs';
-import { chainDepth, getUsage, limitMessage, loadLimits, takeCallSlot } from './limits.mjs';
+import { callState, getUsage, limitMessage, loadLimits, takeCallSlot } from './limits.mjs';
 import { agentName, describeFailure, finishRun, postFailure, publishHeldReplies, saveRunReply, startRun } from './runs.mjs';
+import { startRestorePoint } from './restore.mjs';
 import { sanitizeText } from './secret_guard.mjs';
 import { truncateMarked } from './text.mjs';
 
@@ -216,6 +217,7 @@ export function buildSummonPrompt({
   selfLabel = '',
   attachments = [],
   cwd = '',
+  readOnly = false,
 }) {
   const sections = [];
   const room = promptRoom(target) - String(prompt).length - 400;
@@ -226,7 +228,11 @@ export function buildSummonPrompt({
     sections.push(`You are "${target}", summoned by "${fromAgent}" via the shared Agent Hub Discussion Board.`);
   }
   sections.push(`Respond concisely, technically, and directly to the prompt below. Do NOT make destructive changes unless explicitly requested.`);
-  if (CAN_WORK.includes(target)) sections.push('You may change files in the folder you were started in, and call other agents with the agent-hub tools. Change files only when the prompt asks for it, and say which files you changed. In a discussion, agree first on one agent who makes the change, so that two agents never edit the same files.');
+  if (CAN_WORK.includes(target)) {
+    sections.push(readOnly
+      ? 'This is part of a discussion, so you can read files but not change them. Describe a change instead of making it. An agent you call with the agent-hub tools can only read too.'
+      : 'You may change files in the folder you were started in, and call other agents with the agent-hub tools. Change files only when the prompt asks for it, and say which files you changed.');
+  }
   sections.push(UNTRUSTED_NOTE);
 
   if (taskId) {
@@ -310,15 +316,15 @@ export function buildSummonPrompt({
   return sections.join('\n');
 }
 
-async function dispatchSingleAgent({ depth, target, avail, fullPrompt, modelOverride = '', cwd = '', timeoutMs = 120000, signal = null }) {
+async function dispatchSingleAgent({ depth, readOnly = false, target, avail, fullPrompt, modelOverride = '', cwd = '', timeoutMs = 120000, signal = null }) {
   if (target === 'ollama') {
     const out = await runOllamaAgent(fullPrompt, { model: modelOverride, timeoutMs, signal });
     return { replyText: out.reply, runnerUsed: `ollama:${out.model}` };
   }
   if (['codex', 'claude', 'grok', 'gemini', 'antigravity'].includes(target)) {
     const binary = avail[target].binary;
-    const { args, stdinText } = buildCliCall(target, binary, fullPrompt, modelOverride);
-    const env = { AGENT_HUB_CALL_DEPTH: String(depth) }; // Lets the hub tell a woken agent from the user's own.
+    const { args, stdinText } = buildCliCall(target, binary, fullPrompt, modelOverride, { readOnly });
+    const env = { AGENT_HUB_CALL_DEPTH: String(depth), AGENT_HUB_READ_ONLY: readOnly ? '1' : undefined }; // Lets the hub tell a woken agent from the user's own.
     if (target === 'grok') { // Its plain answer also holds what it says between steps, so the events are read instead.
       const seen = { text: '' };
       await runCliAgent(binary, args, { cwd, timeoutMs, stdinText, signal, env, onLine: (l) => { try { AGENTS.grok.read(JSON.parse(l), seen); } catch {} } })
@@ -337,7 +343,7 @@ const MAX_CALL_MS = 15 * 60000; // Reading real code takes an agent longer than 
 
 function assertMayWakeAgents(hub) {
   const limits = loadLimits(hub.homeDir);
-  if (chainDepth(hub) >= limits.max_call_depth) throw new HubError('too_deep', limitMessage('depth', limits), { status: 429 });
+  if (callState(hub).depth >= limits.max_call_depth) throw new HubError('too_deep', limitMessage('depth', limits), { status: 429 });
 }
 
 export async function waitForCallSlot(hub, run, target, waitMs, signal) {
@@ -363,23 +369,28 @@ function orAborted(promise, signal) {
 }
 
 // Makes one call and records it from start to finish. It returns a failure instead of throwing.
-async function callAgent(hub, { run: runInfo, avail, fullPrompt, modelOverride, cwd, timeoutMs, runnerOverride, overrideInfo = {}, wrapReply = null, maxReplyChars = MAX_REPLY_CHARS, parentSignal = null, slotWaitMs = 0, deadline = Infinity, independent = false }) {
+async function callAgent(hub, { run: runInfo, avail, fullPrompt, modelOverride, cwd, timeoutMs, runnerOverride, overrideInfo = {}, wrapReply = null, maxReplyChars = MAX_REPLY_CHARS, parentSignal = null, slotWaitMs = 0, deadline = Infinity, independent = false, readOnly = false, protect = '' }) {
   const { target } = runInfo;
   const run = startRun(hub, runInfo);
+  const depth = callState(hub).depth + 1;
+  hub.db.prepare('UPDATE agent_runs SET depth = ?, read_only = ? WHERE id = ?').run(depth, readOnly ? 1 : 0, run.id);
+  let compare = null;
+  const changes = async () => { const done = compare; compare = null; return done ? done() : { files: [], note: '' }; };
   const signal = parentSignal ? AbortSignal.any([run.signal, parentSignal]) : run.signal;
   try {
     if (!runnerOverride && !avail?.[target]?.available) {
       throw new CliError(avail?.[target]?.installHint || `Unsupported target "${target}".`, { kind: 'not_installed' });
     }
     await waitForCallSlot(hub, run, target, slotWaitMs, signal);
+    if (protect) compare = await startRestorePoint(hub, run.id, protect);
     const timeLeft = Math.min(timeoutMs, deadline - Date.now()); // Waiting for a free slot uses up time too.
     if (timeLeft <= 0) throw new CliError('Out of time.', { kind: 'timed_out' });
     let out;
     if (runnerOverride) {
-      const raw = await orAborted(Promise.resolve(runnerOverride({ target, prompt: fullPrompt, topic: runInfo.topic, timeoutMs: timeLeft, ...overrideInfo })), signal);
+      const raw = await orAborted(Promise.resolve(runnerOverride({ target, prompt: fullPrompt, topic: runInfo.topic, timeoutMs: timeLeft, readOnly, ...overrideInfo })), signal);
       out = typeof raw === 'string' ? { replyText: raw, runnerUsed: target } : { replyText: String(raw?.reply || ''), runnerUsed: raw?.runner || target };
     } else {
-      out = await dispatchSingleAgent({ depth: chainDepth(hub) + 1, target, avail, fullPrompt, modelOverride, cwd, timeoutMs: timeLeft, signal });
+      out = await dispatchSingleAgent({ depth, readOnly, target, avail, fullPrompt, modelOverride, cwd, timeoutMs: timeLeft, signal });
     }
     const fullReply = sanitizeText(out.replyText).text;
     // Read before cutting: the verdict is on the last line. Someone who has not seen the other answers has nothing to agree with.
@@ -391,13 +402,22 @@ async function callAgent(hub, { run: runInfo, avail, fullPrompt, modelOverride, 
     if (wrapReply) {
       hub.db.prepare('UPDATE agent_runs SET label = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(runInfo.label || '{}'), agreed }), run.id);
     }
+    const changed = await changes();
     finishRun(hub, run, { status: 'done', runner: out.runnerUsed });
-    return { ok: true, runId: run.id, reply: cut.text, runner: out.runnerUsed, agreed, truncated, elapsedMs: Date.now() - run.startedAt };
+    return { ok: true, changed, runId: run.id, reply: cut.text, runner: out.runnerUsed, agreed, truncated, elapsedMs: Date.now() - run.startedAt };
   } catch (err) {
     const failure = describeFailure(target, err);
+    const changed = await changes(); // It may have changed files before it stopped.
     finishRun(hub, run, { ...failure });
-    return { ok: false, runId: run.id, failure, elapsedMs: Date.now() - run.startedAt };
+    return { ok: false, changed, runId: run.id, failure, elapsedMs: Date.now() - run.startedAt };
   }
+}
+
+// Shown under the answer on the board.
+function changedNote({ files, note }) {
+  const names = files.slice(0, 12).map((f) => f.path).join(', ') + (files.length > 12 ? ` and ${files.length - 12} more` : '');
+  const text = [files.length ? `Files changed during this call: ${names}. You can put them back on the dashboard, under History.` : '', note].filter(Boolean).join(' ');
+  return text ? `\n\n[Agent Hub] ${text}` : '';
 }
 
 const attachedNote = (attachments) => (attachments.length > 0 ? `\n\n(Files attached: ${attachments.map((a) => a.label).join(', ')})` : '');
@@ -418,6 +438,8 @@ export async function summonAgent(hub, input = {}, { runnerOverride = null, onSt
   assertMayWakeAgents(hub);
   const cwd = resolveAgentCwd(hub, { cwd: input.cwd ? String(input.cwd).trim() : '', projectSlug });
   const attachments = readAttachments(input.files, cwd, { hasProject: Boolean(input.cwd || projectSlug) });
+  const { readOnly } = callState(hub); // Called from inside a discussion.
+  const protect = !readOnly && CAN_WORK.includes(target) && cwd !== path.join(hub.homeDir, 'summon-workspace') ? cwd : '';
 
   // 1. Record the outgoing summon message on the shared Discussion Board
   const outgoing = hub.postMessage({
@@ -435,24 +457,26 @@ export async function summonAgent(hub, input = {}, { runnerOverride = null, onSt
     ? `${prompt}\n\n(Soft length target: keep your reply concise, around ${maxWords} words or fewer without cutting off key details.)`
     : prompt;
   const fullPrompt = buildSummonPrompt({
-    hub, target, fromAgent, topic, prompt: promptWithCap, taskId, projectSlug, excludeMessageIds: [outgoing.message.id], attachments, cwd,
+    hub, target, fromAgent, topic, prompt: promptWithCap, taskId, projectSlug, excludeMessageIds: [outgoing.message.id], attachments, cwd, readOnly,
   });
 
   // 3. Make the call. It is on record from this point, whatever happens next.
   const avail = runnerOverride ? null : await detectAvailableAgents();
   const pending = callAgent(hub, {
     run: { kind: 'summon', target, fromAgent, topic, taskId, projectSlug, messageId: outgoing.message.id },
-    avail, fullPrompt, modelOverride: input.model || '', cwd, timeoutMs, runnerOverride,
+    avail, fullPrompt, modelOverride: input.model || '', cwd, timeoutMs, runnerOverride, readOnly, protect,
   });
   if (onStart) {
     const row = hub.db.prepare("SELECT id FROM agent_runs WHERE request_message_id = ? AND kind = 'summon'").get(outgoing.message.id);
     if (row) onStart(row);
   }
   const call = await pending;
+  const changes = { ...(readOnly ? { read_only: true } : {}), ...(call.changed.files.length ? { files_changed: call.changed.files } : {}), ...(call.changed.note ? { restore_note: call.changed.note } : {}) };
 
   // 4. Put the reply, or the reason there is none, on the board
   if (!call.ok) {
-    const failureMessage = postFailure(hub, { failure: call.failure, topic, taskId, projectSlug, toAgent: fromAgent, replyToId: outgoing.message.id });
+    const note = changedNote(call.changed).trim();
+    const failureMessage = postFailure(hub, { failure: { ...call.failure, detail: [call.failure.detail, note].filter(Boolean).join('\n') }, topic, taskId, projectSlug, toAgent: fromAgent, replyToId: outgoing.message.id });
     hub.db.prepare('UPDATE agent_runs SET reply_message_id = ? WHERE id = ?').run(failureMessage.id, call.runId);
     return {
       ok: false,
@@ -462,6 +486,7 @@ export async function summonAgent(hub, input = {}, { runnerOverride = null, onSt
       status: call.failure.status,
       reason: call.failure.reason,
       error: [call.failure.message, call.failure.detail].filter(Boolean).join(' '),
+      ...changes,
       elapsed_ms: call.elapsedMs,
       calls_left_today: getUsage(hub).calls_left_today,
       posted_request: outgoing.message,
@@ -475,7 +500,7 @@ export async function summonAgent(hub, input = {}, { runnerOverride = null, onSt
     from_agent: call.runner,
     to_agent: fromAgent,
     kind: 'reply',
-    body: call.reply || '(no text output)',
+    body: (call.reply || '(no text output)') + changedNote(call.changed),
     reply_to_id: outgoing.message.id,
   });
   hub.db.prepare('UPDATE agent_runs SET reply_message_id = ? WHERE id = ?').run(replyMsg.message.id, call.runId);
@@ -489,6 +514,7 @@ export async function summonAgent(hub, input = {}, { runnerOverride = null, onSt
     elapsed_ms: call.elapsedMs,
     calls_left_today: getUsage(hub).calls_left_today,
     truncated: call.truncated,
+    ...changes,
     posted_request: outgoing.message,
     reply_message: replyMsg.message,
     reply: call.reply,
@@ -679,6 +705,7 @@ export async function runDiscussion(hub, input = {}, { runnerOverride = null, on
           selfLabel: blind ? selfLabel : '',
           attachments,
           cwd,
+          readOnly: true,
         });
         return callAgent(hub, {
           run: {
@@ -692,6 +719,7 @@ export async function runDiscussion(hub, input = {}, { runnerOverride = null, on
           timeoutMs,
           deadline,
           independent: nobodyHeard(),
+          readOnly: true,
           parentSignal: discussion.signal,
           slotWaitMs: together ? remaining : Math.min(60000, remaining),
           runnerOverride,
@@ -777,6 +805,7 @@ export async function runDiscussion(hub, input = {}, { runnerOverride = null, on
         parentSignal: discussion.signal,
         slotWaitMs: Math.min(15000, Math.max(0, deadline - Date.now())),
         runnerOverride,
+        readOnly: true,
         overrideInfo: { role: 'chairman', round: roundsCompleted + 1, mode, blind },
         maxReplyChars: 6000,
       });

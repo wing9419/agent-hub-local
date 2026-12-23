@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getUsage } from './limits.mjs';
+import { oldWindows } from './windows.mjs';
 import { backupDatabase, checkIntegrity } from './backup.mjs';
 import { sanitizeFields, sanitizeRow, sanitizeText } from './secret_guard.mjs';
 import { truncateMarked } from './text.mjs';
@@ -455,6 +456,28 @@ export class AgentHubDB {
         same_time INTEGER NOT NULL DEFAULT 0
       );
 
+      -- What a project looked like before and after an agent was called for it (restore.mjs). Local to this device.
+      CREATE TABLE IF NOT EXISTS restore_points (
+        run_id TEXT PRIMARY KEY,
+        tree TEXT NOT NULL,
+        git_dir TEXT NOT NULL,
+        before_commit TEXT NOT NULL,
+        after_commit TEXT NOT NULL DEFAULT '',
+        files_json TEXT NOT NULL DEFAULT '[]',
+        skipped_json TEXT NOT NULL DEFAULT '[]',
+        note TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      -- Hub programs that are running now, so the user can see which windows still use older code (windows.mjs). Local to this device.
+      CREATE TABLE IF NOT EXISTS hub_windows (
+        pid INTEGER PRIMARY KEY,
+        agent TEXT NOT NULL,
+        version TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS hub_locks (
         name TEXT PRIMARY KEY,
         token TEXT NOT NULL,
@@ -468,6 +491,8 @@ export class AgentHubDB {
     `);
     this._ensureColumn('agent_runs', 'dismissed_at', 'TEXT');
     this._ensureColumn('agent_runs', 'dispatched', 'INTEGER NOT NULL DEFAULT 0');
+    this._ensureColumn('agent_runs', 'depth', 'INTEGER NOT NULL DEFAULT 0');
+    this._ensureColumn('agent_runs', 'read_only', 'INTEGER NOT NULL DEFAULT 0');
     this._ensureColumn('agent_runs', 'cancel_requested', 'INTEGER NOT NULL DEFAULT 0');
     this._ensureColumn('sync_base', 'seen_json', 'TEXT');
   }
@@ -1434,6 +1459,7 @@ export class AgentHubDB {
     for (const c of this.listConflicts()) {
       items.push({ type: 'sync_conflict', conflict_id: c.id, at: c.created_at, title: c.reason === 'could_not_apply' ? 'A change from another device could not be added.' : 'Two devices changed the same thing. The edit that lost was kept.', detail: c.label });
     }
+    items.push(...oldWindows(this));
     const settingsProblem = getUsage(this).problem;
     if (settingsProblem) items.push({ type: 'settings', at: nowIso(), title: 'Settings could not be read.', detail: settingsProblem });
     const backupProblem = this.getSyncMeta('backup_problem', '');

@@ -63,10 +63,10 @@ export const TOOLS = [
   }, ['body']),
   tool('read_messages', 'Read the Discussion Board.', { topic: S, task_id: S, project_slug: S, to_agent: S, limit: N, sync: say(B, 'Pull first (default true).') }, [], READ),
   tool('list_available_agents', 'Which agents can be woken on this PC.', {}, [], READ),
-  tool('summon_agent', 'Call another agent, get its answer and post it on the board. It can also change files in the project when asked.', {
+  tool('summon_agent', 'Call another agent, get its answer and post it on the board. It can also change files in the project when asked, and the reply lists them.', {
     target: AGENT, prompt: S, topic: S, task_id: say(S, 'Task to share with it.'), project_slug: S, model: S, max_words: say(N, 'Rough answer length.'), files: FILES, cwd: S, timeout_sec: TIMEOUT, agent: S, sync: say(B, 'Default true.'),
   }, ['target', 'prompt']),
-  tool('run_discussion', 'Let 2 or more agents discuss until they agree or the rounds end.', {
+  tool('run_discussion', 'Let 2 or more agents discuss until they agree or the rounds end. They can read files but not change them.', {
     agents: { type: 'array', items: AGENT, minItems: 2 }, prompt: S, topic: S, max_rounds: say(N, '1-6 (default 3).'), mode: oneOf('freeform', 'code-review', 'senate'),
     blind: say(B, 'First answers are independent and names are hidden (default true).'), max_words: say(N, 'Per answer (default 180, 0 = no limit).'), chairman: say(AGENT, 'Writes a summary at the end.'), task_id: S, project_slug: S, files: FILES, cwd: S,
     models: say({ type: 'object' }, 'Agent name to model.'), timeout_sec: TIMEOUT, time_limit_sec: say(N, 'Whole discussion, 30-3600 (default 900).'), agent: S, sync: say(B, 'Default true.'),

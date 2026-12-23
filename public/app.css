@@ -30,6 +30,7 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .meta { color: var(--muted); font-size: 12.5px; }
 .actions { display: flex; align-items: center; gap: var(--s-8); flex-wrap: wrap; }
 .actions.end { justify-content: flex-end; margin-top: var(--s-16); }
+.line > .actions.line:not(:first-child) { margin-top: var(--s-12); }
 nav { display: flex; gap: var(--s-4); padding: 0 calc(var(--edge) - var(--s-12)); border-bottom: 1px solid var(--border); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
 nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: var(--s-8) var(--s-12); min-height: max(40px, var(--target)); white-space: nowrap; }
 nav button:focus-visible { outline-offset: -3px; }
@@ -37,6 +38,7 @@ nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(
 main { padding: var(--s-8) var(--edge) var(--s-48); }
 section[role="tabpanel"] { padding-top: var(--s-16); }
 section[role="tabpanel"] > h2:first-child, #attentionBox h2, .col > h2:first-child, .col > .head-row:first-child h2 { margin-top: var(--s-8); }
+@media (max-width: 1199.98px) { #attentionBox:not(.hidden) + .jobs > .head-row:first-child h2 { margin-top: var(--s-32); } }
 
 /* Two areas side by side when there is room. On smaller windows they stack in the same order as in the page. */
 .areas { display: grid; grid-template-columns: minmax(0, 1fr); }

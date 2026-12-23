@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { AgentHubDB } from '../src/db.mjs';
-import { chainDepth, getUsage, loadLimits } from '../src/limits.mjs';
+import { callState, getUsage, loadLimits } from '../src/limits.mjs';
 import { listRuns } from '../src/runs.mjs';
 import { runDiscussion, summonAgent } from '../src/summon.mjs';
 import { makeFakeCli, removeDir, runModule, srcUrl, startServer, tempDir, waitFor } from './helpers/util.mjs';
 
 const settings = (home, values) => fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify(values));
 const open = (home) => new AgentHubDB({ homeDir: home, dbPath: path.join(home, 'hub.db'), agentName: 'tester' });
+const depthOf = (hub) => callState(hub).depth;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const answer = { runnerOverride: async () => 'ok\nCONSENSUS: NEEDS_DISCUSSION' };
 
@@ -113,16 +114,16 @@ test('the chain is followed from the calls under way when an app does not pass i
   const nest = (hub, target, inner) => summonAgent(hub, { target, prompt: 'p' }, { runnerOverride: async () => { await inner?.(); return 'ok'; } });
   try {
     await nest(claude, 'codex', async () => {
-      seen.push(chainDepth(claude), chainDepth(codex));
+      seen.push(depthOf(claude), depthOf(codex));
       await nest(codex, 'grok', async () => {
-        seen.push(chainDepth(grok));
+        seen.push(depthOf(grok));
         await assert.rejects(nest(grok, 'claude'), (e) => e.code === 'too_deep');
         await assert.rejects(nest(grok, 'codex'), (e) => e.code === 'too_deep');
       });
     });
     assert.deepEqual(seen, [0, 1, 2]);
-    assert.equal(chainDepth(codex), 0, 'over when the calls are over');
-    await runDiscussion(claude, { agents: ['claude', 'codex'], prompt: 'p', max_rounds: 1 }, { runnerOverride: async () => { seen.push(chainDepth(claude)); return 'ok'; } });
+    assert.equal(depthOf(codex), 0, 'over when the calls are over');
+    await runDiscussion(claude, { agents: ['claude', 'codex'], prompt: 'p', max_rounds: 1 }, { runnerOverride: async () => { seen.push(depthOf(claude)); return 'ok'; } });
     assert.deepEqual(seen.slice(3), [0, 0], 'the one who asks is not deep in its own discussion');
   } finally {
     for (const h of [claude, codex, grok]) h.close();

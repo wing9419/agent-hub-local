@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const NAMES = {
-  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
+  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', 'claude-desktop': 'Claude Desktop', antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
   ollama: 'Local Ollama', user: 'You', 'web-dashboard': 'You (dashboard)', 'agent-hub': 'Agent Hub', all: 'everyone',
 };
 const nameOf = (a) => String(a || '').split(',').map((x) => NAMES[x.trim()] || x.trim()).join(', ');
@@ -123,6 +123,11 @@ const projectName = (id) => status?.projects.find((p) => p.id === id)?.name || '
 
 // ---------- Overview ----------
 function attentionCard(a) {
+  if (a.type === 'old_window') {
+    const own = a.agent === 'web-dashboard';
+    a = { ...a, title: own ? `This dashboard still runs Agent Hub ${a.version}` : `${a.count > 1 ? `${a.count} ${nameOf(a.agent)} windows still run` : `${nameOf(a.agent)} still runs`} Agent Hub ${a.version}`,
+      detail: own ? `Version ${a.installed} is installed. Choose Restart in the Agent Hub menu near the clock.` : `Version ${a.installed} is installed. Close and reopen the app to use the new rules.` };
+  }
   const bad = ['failed_call', 'sync_error', 'backup', 'settings'].includes(a.type);
   const buttons = [];
   const button = (key, label, fn) => buttons.push(h('button', { data: { key: `${key}-${a.run_id || a.conflict_id || a.task_id}` }, onclick: (e) => act(e.currentTarget, fn) }, label));
@@ -524,6 +529,29 @@ function drawProjects() {
     (p.device_paths || []).map((d) => h('div', { class: 'line meta' }, `${d.device_id}: `, h('code', {}, d.local_path))))) : [empty('No projects yet.')]);
 }
 
+// The files an agent changed when it was called, with a way back.
+function restoreBlock(r) {
+  const p = r.restore;
+  if (!p || r.status === 'pending' || (p.state !== 'open' && !p.files.length)) return null;
+  const back = p.state !== 'restored';
+  const move = async () => {
+    const list = p.files.length ? p.files.slice(0, 12).map((f) => f.path).join(', ') + (p.files.length > 12 ? ` and ${p.files.length - 12} more` : '') : 'All files changed since this call started';
+    const text = back ? `${list} will go back to how they were before this call. Files that were changed again later are left alone.` : `${list} will get the changes from this call again. Files that were changed since are left alone.`;
+    if (!await ask(back ? 'Put these files back?' : 'Bring these changes back?', p.note ? `${text} ${p.note}` : text, back ? 'Put back' : 'Bring back')) return;
+    const res = await api(`/api/runs/${encodeURIComponent(r.id)}/files`, { to: back ? 'before' : 'after' });
+    const said = [`${res.done.length} ${res.done.length === 1 ? 'file' : 'files'} ${back ? 'put back' : 'changed again'}.`];
+    if (res.left.length) said.push(`Left alone because of later changes: ${res.left.join(', ')}.`);
+    if (res.failed.length) said.push(`Could not be written: ${res.failed.join(', ')}.`);
+    toast(said.join(' '), res.left.length + res.failed.length > 0);
+    await loadLogs();
+  };
+  const word = { added: 'New', deleted: 'Deleted', changed: 'Changed' };
+  return h('div', { class: 'line' },
+    p.files.length > 0 && fold(`files-${r.id}`, `${p.files.length} ${p.files.length === 1 ? 'file' : 'files'} changed${back ? '' : ', then put back'}`,
+      h('div', { class: 'line' }, p.files.map((f) => h('div', { class: 'line meta' }, `${word[f.status]}: `, h('code', {}, f.path)))), p.note && h('div', { class: 'line meta' }, p.note)),
+    h('div', { class: 'actions line' }, h('button', { data: { key: `restore-${r.id}` }, onclick: (e) => act(e.currentTarget, move) }, back ? 'Put files back' : 'Bring changes back')));
+}
+
 async function loadLogs() {
   const [{ logs }, history] = await Promise.all([api('/api/logs'), oldServer ? { runs: [] } : api('/api/runs?limit=30')]);
   draw('runsList', history.runs.map(runSig), () => history.runs.length ? history.runs.map((r) => h('article', { class: 'card' },
@@ -531,7 +559,8 @@ async function loadLogs() {
       h('div', {}, h('span', { class: 'title' }, r.kind === 'discussion' ? `Discussion: ${nameOf(r.target)}` : nameOf(r.target)), badge(r.status),
         r.message && h('div', { class: 'line' }, r.message),
         h('div', { class: 'line meta' }, when(r.created_at), r.elapsed_ms ? ` · took ${Math.round(r.elapsed_ms / 1000)} s` : '')),
-      h('button', { class: 'quiet', data: { key: `run-${r.id}` }, onclick: () => act(null, () => openTopic(r.topic)) }, `# ${r.topic}`)))) : [empty('No calls yet.')]);
+      h('button', { class: 'quiet', data: { key: `run-${r.id}` }, onclick: () => act(null, () => openTopic(r.topic)) }, `# ${r.topic}`)),
+    restoreBlock(r))) : [empty('No calls yet.')]);
   draw('logsList', logs, () => logs.length ? logs.map((l) => h('article', { class: 'card' },
     h('div', {}, h('span', { class: 'title' }, l.summary), h('span', { class: 'badge' }, l.kind)),
     h('div', { class: 'line meta' }, `${nameOf(l.agent)} on ${l.device} · `, when(l.created_at)),

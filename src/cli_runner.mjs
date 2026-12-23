@@ -6,7 +6,8 @@ import path from 'node:path';
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_ARG_PROMPT_CHARS = 28000; // Windows allows about 32,767 characters for a whole command line.
 
-const AGY_RIGHTS = JSON.stringify({ permissions: { allow: ['mcp(agent-hub/*)'] } }); // For this call only. agy does not save it.
+// For this call only. agy does not save it. Without the deny rule, trying one terminal command ends its whole answer. With it, agy gets a refusal and goes on.
+const AGY_RIGHTS = JSON.stringify({ permissions: { allow: ['mcp(agent-hub/*)'], deny: ['command(*)'] } });
 
 export function isWindowsScript(binary) {
   return process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(binary || ''));
@@ -23,32 +24,33 @@ export function safeModelName(raw) {
 }
 
 // Every called agent has the same rights: read files, change files in the folder it is started in, use the web, and use Agent Hub (also to call others).
+// In a discussion everyone only reads, because several agents work at the same time.
 // Anything else follows the rules the user set in that app. "Approve everything" options are never used.
-function codexRights(home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) {
+function codexRights(readOnly, home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) {
   let config = '';
   try { config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8'); } catch {}
-  const set = ['approval_policy=never', 'sandbox_mode=workspace-write'];
+  const set = ['approval_policy=never', `sandbox_mode=${readOnly ? 'read-only' : 'workspace-write'}`];
   if (process.platform === 'win32' && Number(os.release().split('.')[2]) >= 26100) set.push('windows.sandbox=mxc'); // Without it Codex can only read. Needs Windows 11 24H2.
   if (/^\s*\[mcp_servers\.agent-hub\]/m.test(config)) set.push('mcp_servers.agent-hub.default_tools_approval_mode=approve');
   return set.flatMap((s) => ['-c', s]);
 }
 
 // Decides how each CLI receives its prompt. Everything that can read stdin does.
-export function buildCliCall(target, binary, prompt, modelOverride = '') {
+export function buildCliCall(target, binary, prompt, modelOverride = '', { readOnly = false } = {}) {
   const model = safeModelName(modelOverride);
   if (target === 'codex') {
-    return { args: ['exec', '--skip-git-repo-check', ...codexRights(), ...(model ? ['-m', model] : []), '-'], stdinText: prompt };
+    return { args: ['exec', '--skip-git-repo-check', ...codexRights(readOnly), ...(model ? ['-m', model] : []), '-'], stdinText: prompt };
   }
   if (target === 'claude') {
-    return { args: ['-p', '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__agent-hub,WebSearch,WebFetch', ...(model ? ['--model', model] : [])], stdinText: prompt };
+    return { args: ['-p', '--permission-mode', readOnly ? 'default' : 'acceptEdits', '--allowedTools', 'mcp__agent-hub,WebSearch,WebFetch', ...(readOnly ? ['--disallowedTools', 'Edit,Write,NotebookEdit'] : []), ...(model ? ['--model', model] : [])], stdinText: prompt };
   }
   if (target === 'gemini') {
     return { args: model ? ['-m', model] : [], stdinText: prompt };
   }
   if (target === 'grok') {
     // Its sandbox does not work on Windows, so it gets no command tool. Tools it may not use are left out, because it ends its whole answer at the first refusal.
-    return { args: ['--output-format', 'streaming-json', '--no-auto-update', '--tools', 'read_file,grep,list_dir,search_replace,write,web_search,web_fetch',
-      '--allow', 'Edit(./**)', '--allow', 'MCPTool(agent-hub__*)', '--allow', 'WebSearch', '--allow', 'WebFetch', ...(model ? ['--model', model] : []), '-p'], stdinText: prompt };
+    return { args: ['--output-format', 'streaming-json', '--no-auto-update', '--tools', `read_file,grep,list_dir,${readOnly ? '' : 'search_replace,write,'}web_search,web_fetch`,
+      ...(readOnly ? [] : ['--allow', 'Edit(./**)']), '--allow', 'MCPTool(agent-hub__*)', '--allow', 'WebSearch', '--allow', 'WebFetch', ...(model ? ['--model', model] : []), '-p'], stdinText: prompt };
   }
   if (target === 'antigravity') {
     // agy has no documented way to read a plain-text prompt from stdin, so it goes in as one direct argument.
@@ -59,7 +61,7 @@ export function buildCliCall(target, binary, prompt, modelOverride = '') {
       throw new Error(`This prompt is too long for Antigravity (${prompt.length} characters, limit ${MAX_ARG_PROMPT_CHARS}). Shorten it or use a new topic.`);
     }
     // Without a mode agy uses "auto", which may change files in other Git projects without asking (seen with 1.6.2).
-    return { args: ['--mode', 'accept-edits', '--settings', AGY_RIGHTS, '-p', prompt, ...(model ? ['--model', model] : [])], stdinText: '' };
+    return { args: ['--mode', readOnly ? 'plan' : 'accept-edits', '--settings', AGY_RIGHTS, '-p', prompt, ...(model ? ['--model', model] : [])], stdinText: '' };
   }
   throw new Error(`Unsupported target "${target}". Use one of: codex, claude, grok, gemini, antigravity, ollama.`);
 }
@@ -148,6 +150,7 @@ export function runCliAgent(binary, args, { cwd, timeoutMs, stdinText = '', env 
       if (stopKind === 'cancelled') return reject(new CliError('Cancelled.', { kind: 'cancelled', ...detail }));
       if (spawnErr) return reject(new CliError(spawnErr.message, { kind: 'not_started', ...detail }));
       if (exitCode !== 0) return reject(new CliError(`${path.basename(binary)} stopped with exit code ${exitCode}.`, { kind: 'crashed', ...detail }));
+      if (!detail.stdout.trim() && /no output produced/i.test(detail.stderr)) return reject(new CliError('It stopped because it tried something a called agent may not do.', { kind: 'crashed', ...detail }));
       resolve({ text: detail.stdout || detail.stderr, truncated: out.truncated });
     };
 

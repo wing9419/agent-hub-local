@@ -9,13 +9,14 @@ import { HubError } from './db.mjs';
 const SAFE = ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, '-c', 'core.fsmonitor=false', '-c', 'core.longpaths=true', '-c', 'commit.gpgsign=false',
   '-c', 'user.name=Agent Hub', '-c', 'user.email=agent-hub@localhost'];
 
-export function git(cwd, args, { okCodes = [0], timeoutMs = 120000 } = {}) {
+export function git(cwd, args, { okCodes = [0], timeoutMs = 120000, env = {}, input, raw = false } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', [...SAFE, ...args], { cwd, timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' } }, (err, stdout, stderr) => {
+    const child = execFile('git', [...SAFE, ...args], { cwd, timeout: timeoutMs, windowsHide: true, encoding: raw ? 'buffer' : 'utf8', maxBuffer: 320 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true', ...env } }, (err, stdout, stderr) => {
       const code = err ? err.code : 0;
-      if (okCodes.includes(code)) return resolve(Object.assign(new String(stdout), { code }));
+      if (okCodes.includes(code)) return resolve(raw ? stdout : Object.assign(new String(stdout), { code }));
       reject(new HubError('git', `Git could not ${args.find((a) => /^[a-z]/.test(a))}: ${String(stderr || stdout || err.message).trim().slice(0, 400)}`));
     });
+    if (input !== undefined) child.stdin.on('error', () => {}).end(input);
   });
 }
 const line = async (...a) => String(await git(...a)).trim();

@@ -47,23 +47,24 @@ function patchJsonMcpFile(filePath, serverEntry, createIfMissing = false) {
   return { status: 'updated', path: filePath };
 }
 
-function patchCodexToml(filePath, runtime) {
-  if (!fs.existsSync(filePath)) return { status: 'skipped (not installed)', path: filePath };
-  let raw = fs.readFileSync(filePath, 'utf8');
-  if (!fs.existsSync(`${filePath}.before-agent-hub`)) fs.writeFileSync(`${filePath}.before-agent-hub`, raw, 'utf8');
+// Codex and Grok keep their servers in the same kind of file.
+function patchToml(filePath, runtime, agent) {
+  if (!fs.existsSync(path.dirname(filePath))) return { status: 'skipped (not installed)', path: filePath };
+  let raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+  if (raw && !fs.existsSync(`${filePath}.before-agent-hub`)) fs.writeFileSync(`${filePath}.before-agent-hub`, raw, 'utf8');
   const block = [
     '',
     '[mcp_servers.agent-hub]',
     `command = ${JSON.stringify(runtime.command)}`,
     `args = [${runtime.args.map((a) => JSON.stringify(a)).join(', ')}]`,
     '[mcp_servers.agent-hub.env]',
-    ...Object.entries({ ...runtime.baseEnv, AGENT_HUB_AGENT: 'codex' }).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),
+    ...Object.entries({ ...runtime.baseEnv, AGENT_HUB_AGENT: agent }).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),
     '',
   ].join('\n');
 
   const sectionRe = /\r?\n?\[mcp_servers\.agent-hub\][\s\S]*?(?=\r?\n\[(?!(?:mcp_servers\.agent-hub\.))|$)/;
   if (sectionRe.test(raw)) {
-    raw = raw.replace(sectionRe, block);
+    raw = raw.replace(sectionRe, () => block);
   } else {
     raw = raw.trimEnd() + '\n' + block;
   }
@@ -108,8 +109,10 @@ for (const t of targets) {
   console.log(`- ${t.name}: ${res.status} (${res.path})`);
 }
 
-const codexRes = patchCodexToml(path.join(HOME, '.codex', 'config.toml'), runtime);
-console.log(`- Codex CLI: ${codexRes.status} (${codexRes.path})`);
+for (const [name, dir, agent] of [['Codex CLI', '.codex', 'codex'], ['Grok Build', '.grok', 'grok']]) {
+  const res = patchToml(path.join(HOME, dir, 'config.toml'), runtime, agent);
+  console.log(`- ${name}: ${res.status} (${res.path})`);
+}
 
 if (opts.syncRepo) {
   const cfgPath = saveSyncConfig({

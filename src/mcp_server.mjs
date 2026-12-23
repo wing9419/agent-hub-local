@@ -6,10 +6,13 @@ import { createJob, getJob, listJobs, planJobs } from './jobs.mjs';
 import { sweepInterruptedRuns } from './runs.mjs';
 import { claimTask, inspectProjectGitState, syncBoth, syncPull, syncPush } from './sync.mjs';
 import { TOOLS } from './tools.mjs';
+import { oldCodeNotice, reportWindow } from './windows.mjs';
 
 const hub = new AgentHubDB();
 sweepInterruptedRuns(hub);
 startDailyBackups(hub);
+reportWindow(hub);
+let toldOldCode = false;
 
 function sendMessage(msg) {
   process.stdout.write(JSON.stringify(msg) + '\n');
@@ -177,6 +180,8 @@ rl.on('line', async (line) => {
     }
     if (method === 'tools/call') {
       const result = await handleToolCall(params?.name, params?.arguments || {});
+      const notice = oldCodeNotice();
+      if (notice && (!toldOldCode || params?.name === 'hub_status')) { result.content.push({ type: 'text', text: notice }); toldOldCode = true; }
       return sendResult(id, result);
     }
     return sendError(id, -32601, `Method not found: ${method}`);

@@ -10,7 +10,8 @@ Everything runs and is stored on your own PC. There is nothing to install beside
 
 ## Read this first
 - **Agents write code, and that code is then run on your PC** by your test command, with your rights. The hub does not lock it in. Only use jobs on projects where that is fine for you.
-- **Agents you call can change files directly.** Since 1.8.0, Codex, Claude, Antigravity and Grok can edit files in the project folder you call them for, use the web, and call other agents. They are told to change files only when you ask for it, but nothing asks you first. Keep the project in Git. If you want to check a change before it reaches your files, use a job.
+- **Agents you call can change files directly.** Codex, Claude, Antigravity and Grok can edit files in the project folder you call them for, use the web, and call other agents. They are told to change files only when you ask for it, but nothing asks you first. Before each call the hub saves a restore point, and **History** has a button to put the files back. It does not cover everything (see [Waking Other Agents](#waking-other-agents)), so keep the project in Git. If you want to check a change before it reaches your files, use a job.
+- **In a discussion agents only read.** They cannot change files, and neither can agents they call.
 - **The dashboard has no login.** Only this PC can open it, but any program running under your account could use it.
 - **The password filter cannot catch everything.** Known key formats are hidden before anything is saved, but never put passwords or keys in the hub.
 - Agents use your own accounts and their limits. The hub does not add any cost of its own.
@@ -30,7 +31,7 @@ Everything runs and is stored on your own PC. There is nothing to install beside
 | Grok Build 2.0.25 | Yes, edits files directly | Windows 11 |
 | Gemini CLI | Not tested | |
 
-macOS and Linux were not tested. On Windows, Codex needs Windows 11 24H2 or newer to edit files safely. The setup does not connect Grok to the hub yet: the hub can call Grok, but Grok can only use the shared tasks and call others after you add the `agent-hub` server to `~/.grok/config.toml` yourself.
+macOS and Linux were not tested. On Windows, Codex needs Windows 11 24H2 or newer to edit files safely.
 
 ## Install
 ```
@@ -104,7 +105,7 @@ Sync is off at first. To share tasks and memory between your devices, make a **p
 ```
 node setup_clients.mjs --sync-repo https://github.com/YOUR-NAME/YOUR-PRIVATE-REPO.git
 ```
-Tasks, messages, memories, the names of your devices and your project folders are stored there. Jobs stay on the PC they run on.
+**Sync copies the hub's own notes, not your projects.** Tasks, messages, memories, and the names and locations of your devices and project folders are stored there. The files in your projects never are: move those between devices with each project's own Git repository. Jobs, call history and restore points stay on the PC they were made on.
 
 ## Waking Other Agents
 `summon_agent` and `run_discussion` start the other agent's command-line app. Every call is recorded, so failures (out of tokens, not signed in, timed out) appear on the board in plain words, and answers already received are kept. Replies include `calls_left_today`.
@@ -113,8 +114,14 @@ Tasks, messages, memories, the names of your devices and your project folders ar
 - Pass `files` (such as `src/app.js` or `src/app.js:10-80`) to send project files with the question. A woken Codex often cannot open files itself. Files that usually hold secrets, such as `.env`, are refused.
 - `consensus_reached` is true only if every agent that was asked agreed. If one dropped out, `agreed_by` lists those who agreed.
 - `timeout_sec` can be up to 900. Allow 600 or more when an agent has to read code.
-- Called agents have equal rights. Codex, Claude, Grok and Antigravity can read files, change files in the project folder they are called for, use the web, and call other agents through the hub. Changes are made directly in that folder, so keep it in Git. Gemini CLI and Ollama only answer with text.
-- Commands are the exception: each app decides that itself. Codex runs them in its sandbox (on Windows this needs Windows 11 24H2). Grok gets no command tool, because its sandbox does not work on Windows.
+- Called agents have equal rights. When you call one of them, Codex, Claude, Grok and Antigravity can read files, change files in the project folder they are called for, use the web, and call other agents through the hub. Gemini CLI and Ollama only answer with text.
+- In a discussion nobody changes files, because several agents work at the same time. This also counts for agents that a participant calls.
+- **Restore points:** before each call that may change files, the hub remembers the project's files, also those you have not saved in Git. The answer lists what changed, and **History** has a button to put those files back, or to bring the changes back again. A file that was changed again later is left alone. The last 20 calls with changes are kept for each project.
+  - In a Git project this is stored in its own Git data under `refs/agent-hub`. Your branch, index and commits stay as they are, and a normal `git push` does not send it (`git push --mirror` does).
+  - For a folder without Git the hub keeps the copy itself, without `.env` files and generated folders such as `node_modules` and Unity's `Library`. The first call for such a folder can take longer to start.
+  - Files that Git ignores are not remembered, and there is no restore point if more than 300 MB of files are not saved in Git. The answer says so.
+- After an update, agent apps that were already open keep using the old hub code until you restart them. They appear under **Needs attention**, and their agent is told too. Windows opened with 1.8 or older cannot report this.
+- Commands are the exception: each app decides that itself. Codex runs them in its sandbox (on Windows this needs Windows 11 24H2). Grok gets no command tool, because its sandbox does not work on Windows. Antigravity's commands are refused too.
 - With a `task_id`, the woken agent also gets the user's exact words.
 
 Limits are read from `settings.json` in the hub's data folder (`~/.agent-hub`). They cannot be changed through the API or MCP tools.
