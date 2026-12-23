@@ -1,0 +1,9 @@
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+.env
+sync.json
+data/
+tmp/
+tray/*.exe

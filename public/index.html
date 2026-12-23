@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent Hub</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div>
+      <h1><span id="liveDot" class="dot" aria-hidden="true"></span>Agent Hub</h1>
+      <p class="meta" id="hdrMeta">Loading…</p>
+    </div>
+    <div class="actions">
+      <span class="meta" id="updatedAt"></span>
+      <button id="btnRefresh">Refresh</button>
+      <button id="btnSync">Sync with GitHub</button>
+    </div>
+  </header>
+
+  <nav role="tablist" aria-label="Sections">
+    <button role="tab" id="t-tasks" aria-controls="tab-tasks" aria-selected="true" data-tab="tasks">Overview</button>
+    <button role="tab" id="t-board" aria-controls="tab-board" aria-selected="false" tabindex="-1" data-tab="board">Discussions</button>
+    <button role="tab" id="t-memories" aria-controls="tab-memories" aria-selected="false" tabindex="-1" data-tab="memories">Shared memory</button>
+    <button role="tab" id="t-projects" aria-controls="tab-projects" aria-selected="false" tabindex="-1" data-tab="projects">Projects</button>
+    <button role="tab" id="t-logs" aria-controls="tab-logs" aria-selected="false" tabindex="-1" data-tab="logs">History</button>
+  </nav>
+
+  <main id="main" tabindex="-1">
+    <div id="banner" class="banner hidden" role="status"></div>
+
+    <section id="tab-tasks" role="tabpanel" aria-labelledby="t-tasks">
+      <section id="attentionBox" class="hidden" aria-labelledby="h-attention">
+        <h2 id="h-attention">Needs attention</h2>
+        <div id="attentionList" class="list"></div>
+      </section>
+
+      <div class="head-row">
+        <h2>Jobs</h2>
+        <span class="meta" id="jobsLine"></span>
+      </div>
+      <details class="panel" id="newJobBox">
+        <summary>New job</summary>
+        <form id="formJob" class="form">
+          <label class="wide">What should be changed? <textarea id="jobRequest" rows="3" required></textarea></label>
+          <label>Project <select id="jobProject" class="projects" required></select></label>
+          <label>Files that matter <span class="meta">(optional, separated by commas)</span> <input id="jobFiles" type="text" placeholder="src/app.js" /></label>
+          <label>Built by <select id="jobBuilder" class="job-agents"></select></label>
+          <label>Reviewed by <select id="jobReviewer" class="job-agents"></select></label>
+          <details class="wide more">
+            <summary>More options</summary>
+            <div class="form">
+              <label>Not before <input id="jobStart" type="datetime-local" /></label>
+              <label>Build on another job <select id="jobAfter"></select></label>
+              <label class="check wide"><input id="jobPass" type="checkbox" /> Another agent may take over if one runs out of tokens</label>
+            </div>
+          </details>
+          <div class="wide actions"><button class="primary">Start job</button><span class="meta">Your project stays as it is until you accept the result.</span></div>
+        </form>
+      </details>
+      <div id="jobsHold" class="list gap"></div>
+      <div id="jobsSummary" class="list gap"></div>
+      <div id="planList" class="list gap"></div>
+      <div id="jobsList" class="list gap"></div>
+      <details class="panel" id="jobSetup">
+        <summary>Job agents and tests</summary>
+        <div id="trialList" class="list setup"></div>
+        <form id="formJobSettings" class="form">
+          <label>Project <select id="setProject" class="projects"></select></label>
+          <label>Test command <input id="setTest" type="text" placeholder="npm test" /></label>
+          <label class="check wide"><input id="setAuto" type="checkbox" /> Accept small, tested and approved jobs in this project without asking me</label>
+          <label class="check wide"><input id="setSame" type="checkbox" /> Jobs in this project may run at the same time</label>
+          <div class="wide actions"><button class="primary">Save</button><span class="meta">Tests run code that agents wrote, on this PC.</span></div>
+        </form>
+        <form id="formJobOptions" class="form">
+          <label>Jobs at the same time <select id="optParallel"><option>1</option><option>2</option><option>3</option></select></label>
+          <label>Most tokens in 12 hours <input id="optTokens" type="number" min="10000" step="10000" required /></label>
+          <div class="wide actions"><button class="primary">Save</button><span class="meta">Jobs only run while this PC is awake. Check its sleep settings before you leave it overnight.</span></div>
+        </form>
+      </details>
+
+      <h2 id="h-working">Working now</h2>
+      <div id="workingList" class="list"></div>
+
+      <div class="head-row">
+        <h2>Open tasks</h2>
+        <span class="meta" id="countsLine"></span>
+      </div>
+      <details class="panel" id="newTaskBox">
+        <summary>New task</summary>
+        <form id="formTask" class="form">
+          <label>Title <input id="newTaskTitle" type="text" required /></label>
+          <label>Project <select id="newTaskProject" class="projects"></select></label>
+          <label class="wide" id="wordsField">Your exact instruction <span class="meta">(optional, shown word for word to every agent that takes the task)</span>
+            <textarea id="newTaskWords" rows="2"></textarea></label>
+          <label class="wide">Next action <input id="newTaskNext" type="text" /></label>
+          <div class="wide actions"><button class="primary">Create task</button></div>
+        </form>
+      </details>
+      <div id="tasksList" class="list"></div>
+    </section>
+
+    <section id="tab-board" role="tabpanel" aria-labelledby="t-board" class="hidden">
+      <h2 class="sr-only">Discussions</h2>
+      <div id="boardRuns" class="list"></div>
+      <details class="panel" open id="composeBox">
+        <summary>Write a message or ask one agent</summary>
+        <form id="formMsg" class="form">
+          <label>Topic <input id="msgTopic" type="text" value="general" list="topicNames" /></label>
+          <label>For
+            <select id="msgTarget">
+              <option value="all">Everyone (post only)</option>
+              <option value="codex">Codex</option>
+              <option value="claude">Claude</option>
+              <option value="antigravity">Antigravity</option>
+              <option value="gemini">Gemini CLI</option>
+              <option value="ollama">Local Ollama (free)</option>
+            </select></label>
+          <label>Project <select id="msgProj" class="projects"></select></label>
+          <label class="wide">Message <textarea id="msgBody" rows="3" required></textarea></label>
+          <div class="wide actions">
+            <button type="submit" id="btnPostMsg">Post only</button>
+            <button type="button" id="btnSummon" class="primary">Post and get an answer</button>
+            <span class="meta" id="agentsLine"></span>
+          </div>
+        </form>
+      </details>
+      <details class="panel" id="discussBox">
+        <summary>Start a discussion between agents</summary>
+        <form id="formDiscuss" class="form">
+          <label class="wide">What should they discuss? <textarea id="discPrompt" rows="3" required></textarea></label>
+          <fieldset class="wide">
+            <legend>Agents (choose at least 2)</legend>
+            <label class="check"><input type="checkbox" class="disc-agent" value="codex" /> Codex</label>
+            <label class="check"><input type="checkbox" class="disc-agent" value="claude" /> Claude</label>
+            <label class="check"><input type="checkbox" class="disc-agent" value="antigravity" checked /> Antigravity</label>
+            <label class="check"><input type="checkbox" class="disc-agent" value="gemini" /> Gemini CLI</label>
+            <label class="check"><input type="checkbox" class="disc-agent" value="ollama" checked /> Local Ollama (free)</label>
+          </fieldset>
+          <label>Topic <input id="discTopic" type="text" placeholder="consensus" list="topicNames" /></label>
+          <label>Rounds
+            <select id="discMaxRounds"><option value="2">Up to 2</option><option value="3" selected>Up to 3</option><option value="4">Up to 4</option></select></label>
+          <label>Project <select id="discProj" class="projects"></select></label>
+          <details class="wide more">
+            <summary>More options</summary>
+            <div class="form">
+              <label>Style
+                <select id="discMode"><option value="freeform" selected>Open discussion</option><option value="code-review">Code review</option><option value="senate">Senate (step by step)</option></select></label>
+              <label>Summary written by
+                <select id="discChairman"><option value="">Nobody</option><option value="ollama">Local Ollama (free)</option><option value="antigravity">Antigravity</option><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
+              <label>Word limit per answer <input id="discMaxWords" type="number" value="180" min="0" max="1000" /></label>
+              <label class="check wide"><input id="discBlind" type="checkbox" checked /> First answers are independent, and names are hidden after that</label>
+            </div>
+          </details>
+          <div class="wide actions"><button class="primary">Start discussion</button><span class="meta" id="callCost"></span></div>
+        </form>
+      </details>
+      <div class="head-row">
+        <h2>Messages</h2>
+        <label class="inline">Topic <select id="topicFilter"><option value="">All topics</option></select></label>
+      </div>
+      <datalist id="topicNames"></datalist>
+      <div id="messagesList" class="list"></div>
+    </section>
+
+    <section id="tab-memories" role="tabpanel" aria-labelledby="t-memories" class="hidden">
+      <h2 class="sr-only">Shared memory</h2>
+      <form id="formSearch" class="search" role="search">
+        <label class="sr-only" for="memSearch">Search shared memory</label>
+        <input id="memSearch" type="search" placeholder="Search shared memory" />
+        <button>Search</button>
+      </form>
+      <details class="panel" id="newMemBox">
+        <summary>Save something for all agents</summary>
+        <form id="formMem" class="form">
+          <label>Title <input id="newMemTitle" type="text" required /></label>
+          <label>Type
+            <select id="newMemCat"><option>fact</option><option>preference</option><option>architecture</option><option>decision</option><option>pitfall</option><option>rule</option></select></label>
+          <label>Project <select id="newMemProj" class="projects"></select></label>
+          <label class="wide">Content <textarea id="newMemContent" rows="3" required></textarea></label>
+          <div class="wide actions"><button class="primary">Save</button></div>
+        </form>
+      </details>
+      <div id="memoriesList" class="list"></div>
+    </section>
+
+    <section id="tab-projects" role="tabpanel" aria-labelledby="t-projects" class="hidden">
+      <h2 class="sr-only">Projects</h2>
+      <div id="projectsList" class="list"></div>
+    </section>
+
+    <section id="tab-logs" role="tabpanel" aria-labelledby="t-logs" class="hidden">
+      <h2>Calls to other agents</h2>
+      <div id="runsList" class="list"></div>
+      <h2>Work log</h2>
+      <div id="logsList" class="list"></div>
+    </section>
+  </main>
+
+  <dialog id="confirmBox" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="actions end">
+      <button id="confirmNo">Cancel</button>
+      <button id="confirmYes" class="primary"></button>
+    </div>
+  </dialog>
+  <dialog id="diffBox" class="wide-box" aria-labelledby="diffTitle">
+    <div class="card-head"><h2 id="diffTitle"></h2><button id="diffClose">Close</button></div>
+    <pre id="diffText" tabindex="0"></pre>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

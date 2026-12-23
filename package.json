@@ -1,0 +1,17 @@
+{
+  "name": "agent-hub-local",
+  "version": "1.7.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Lets the coding agents on your PC share tasks and memory, talk to each other, and build, test and review changes together.",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "mcp": "node src/mcp_server.mjs",
+    "dashboard": "node src/http_server.mjs",
+    "setup": "node setup_clients.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
