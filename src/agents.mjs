@@ -75,6 +75,25 @@ export const AGENTS = {
       if (e.error) out.error = String(e.error?.message || e.error);
     },
   },
+  grok: {
+    name: 'Grok', bin: 'grok', edits: 'direct',
+    // Its sandbox does not work on Windows, so it gets no command tool, and only edits below the job folder are approved.
+    call: ({ role, session, model }) => ['--output-format', 'streaming-json', '--no-auto-update', '--no-memory', '--no-subagents', '--disable-web-search', '--deny', 'MCPTool', '--permission-mode', 'dontAsk',
+      '--tools', role === 'build' ? 'read_file,grep,list_dir,search_replace,write' : 'read_file,grep,list_dir', ...(role === 'build' ? ['--allow', 'Edit(./**)'] : []),
+      ...(session ? ['--resume', session] : []), ...(model ? ['--model', model] : []), '-p'],
+    read(e, out) {
+      if (e.type === 'text') out.text += e.data || '';
+      if (e.type === 'tool_call') {
+        out.text = ''; // What it says between steps is not the answer.
+        const file = e.rawInput?.path || e.rawInput?.file_path || e.rawInput?.target_file;
+        out.activity = file ? did(e.toolName, file) : 'Looking through the files';
+      }
+      if (e.sessionId) out.session = e.sessionId;
+      if (e.type === 'end' && e.usage) out.tokens = usage(e.usage.input_tokens, e.usage.cache_read_input_tokens, e.usage.output_tokens);
+      if (e.type === 'end' && e.stopReason === 'cancelled') out.denied = true; // It stops at the first thing it is not allowed to do.
+      if (e.type === 'error' || (e.type === 'end' && e.error)) out.error = String(e.message || e.error?.message || e.error || 'Grok reported an error.');
+    },
+  },
   gemini: { name: 'Gemini CLI', bin: 'gemini', edits: 'text', call: ({ model }) => (model ? ['-m', model] : []) },
   ollama: {
     name: 'Local Ollama', edits: 'text',

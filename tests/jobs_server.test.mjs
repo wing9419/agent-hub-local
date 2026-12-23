@@ -22,6 +22,7 @@ const out = (o) => console.log(JSON.stringify(o));
 if (process.argv.includes('exec')) { out({ type: 'thread.started', thread_id: 't1' }); out({ type: 'item.completed', item: { type: 'agent_message', text } }); out({ type: 'turn.completed', usage: { input_tokens: 900, cached_input_tokens: 400, output_tokens: 50 } }); }
 else if (process.argv.at(-2) === '-p' && process.argv.at(-1) === '') out({ event: { }, conversation_id: 'c1', response: text, usage: { input_tokens: 500, cache_read_tokens: 400, output_tokens: 50 } });
 else if (process.argv.includes('stream-json')) out({ type: 'result', session_id: 's1', result: text, usage: { input_tokens: 500, cache_read_input_tokens: 400, output_tokens: 50 } });
+else if (process.argv.includes('streaming-json')) { out({ type: 'text', data: text }); out({ type: 'end', stopReason: 'end_turn', sessionId: 'g1', usage: { input_tokens: 500, cache_read_input_tokens: 400, output_tokens: 50 } }); }
 else console.log(text);
 `;
 

@@ -95,7 +95,7 @@ test('prompt text goes in by stdin, never through cmd.exe', async () => {
     const res = await summonAgent(hub, { target: 'claude', prompt: nasty, model: 'claude-test-1' });
     assert.equal(res.ok, true, res.error);
     const seen = JSON.parse(res.reply);
-    assert.deepEqual(seen.args, ['-p', '--model', 'claude-test-1']);
+    assert.deepEqual(seen.args, ['-p', '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__agent-hub,WebSearch,WebFetch', '--model', 'claude-test-1']);
     assert.ok(seen.stdin.includes(nasty));
     assert.equal(fs.existsSync(marker), false);
 
@@ -103,14 +103,19 @@ test('prompt text goes in by stdin, never through cmd.exe', async () => {
       assert.throws(() => safeModelName(bad), /Invalid model name/, bad);
     }
     assert.equal(safeModelName('library/some-model:9b'), 'library/some-model:9b');
-    for (const t of ['codex', 'claude', 'gemini']) {
+    for (const t of ['codex', 'claude', 'grok', 'gemini']) {
       const call = buildCliCall(t, 'x.exe', 'THE PROMPT');
       assert.equal(call.stdinText, 'THE PROMPT');
       assert.ok(!call.args.join(' ').includes('THE PROMPT'));
     }
     if (process.platform === 'win32') assert.throws(() => buildCliCall('antigravity', 'agy.cmd', 'hi'), /cmd\.exe/);
     assert.throws(() => buildCliCall('antigravity', 'agy.exe', 'x'.repeat(40000)), /too long/);
-    assert.deepEqual(buildCliCall('antigravity', 'agy.exe', 'hi').args, ['--mode', 'plan', '-p', 'hi'], 'questions are read-only');
+    const agy = buildCliCall('antigravity', 'agy.exe', 'hi').args;
+    assert.deepEqual([...agy.slice(0, 2), ...agy.slice(-2)], ['--mode', 'accept-edits', '-p', 'hi']);
+    assert.deepEqual(JSON.parse(agy[3]), { permissions: { allow: ['mcp(agent-hub/*)'] } });
+    for (const t of ['codex', 'claude', 'grok', 'gemini', 'antigravity']) {
+      assert.doesNotMatch(buildCliCall(t, 'x.exe', 'hi').args.join(' '), /dangerously|yolo|bypass|full-access|skip-permissions|always-approve/i, `${t} must not run with an approve everything option`);
+    }
   } finally {
     if (saved === undefined) delete process.env.AGENT_HUB_BIN_CLAUDE; else process.env.AGENT_HUB_BIN_CLAUDE = saved;
     hub.close();

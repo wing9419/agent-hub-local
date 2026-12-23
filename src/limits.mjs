@@ -6,7 +6,7 @@ import path from 'node:path';
 const LIMITS = {
   daily_call_cap: { fallback: 60, min: 0, max: 1000 }, // Paid agents only. Local Ollama is free and not counted.
   max_concurrent_calls: { fallback: 3, min: 1, max: 10 },
-  max_call_depth: { fallback: 1, min: 1, max: 3 }, // 1 = a woken agent cannot wake others.
+  max_call_depth: { fallback: 2, min: 1, max: 3 }, // 2 = a called agent can call others, and those cannot call any further.
   discussion_time_limit_sec: { fallback: 900, min: 30, max: 7200 },
   max_calls_per_job: { fallback: 8, min: 2, max: 30 },
   max_build_rounds: { fallback: 3, min: 1, max: 10 },
@@ -41,6 +41,18 @@ export function callDepth() {
   return Math.max(0, parseInt(process.env.AGENT_HUB_CALL_DEPTH || '0', 10) || 0);
 }
 
+const plainName = (n) => String(n || '').toLowerCase().split(':')[0].replace(/-(?:cli|code|build)$/, '');
+
+// How deep in a chain of calls this agent is. Codex and Grok do not pass the environment on to the hub, so the calls under way are followed back too.
+export function chainDepth(hub) {
+  const fresh = new Date(Date.now() - 120000).toISOString();
+  const calls = hub.db.prepare("SELECT target, from_agent FROM agent_runs WHERE dispatched = 1 AND status = 'pending' AND kind != 'job' AND heartbeat_at > ?").all(fresh)
+    .map((c) => ({ target: plainName(c.target), from: plainName(c.from_agent) }));
+  const depth = (who, seen) => Math.max(0, ...calls.filter((c) => c.target === who && !seen.includes(c.from)).map((c) => 1 + depth(c.from, [...seen, c.from])));
+  const me = plainName(hub.defaultAgent);
+  return Math.max(callDepth(), depth(me, [me]));
+}
+
 function startOfToday() {
   const d = new Date();
   d.setHours(0, 0, 0, 0);
@@ -69,5 +81,5 @@ export function takeCallSlot(hub, runId, target) {
 export function limitMessage(kind, limits) {
   if (kind === 'daily') return `Today's limit of ${limits.daily_call_cap} calls to other agents has been reached. It resets at midnight.`;
   if (kind === 'busy') return `${limits.max_concurrent_calls} calls to other agents are already running. Try again when one finishes.`;
-  return 'A woken agent cannot wake other agents. This stops agents from calling each other in a loop.';
+  return 'This call would go too deep: an agent called by another called agent cannot call any further. This stops agents from calling each other in a loop.';
 }

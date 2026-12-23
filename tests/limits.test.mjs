@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { AgentHubDB } from '../src/db.mjs';
-import { getUsage, loadLimits } from '../src/limits.mjs';
+import { chainDepth, getUsage, loadLimits } from '../src/limits.mjs';
 import { listRuns } from '../src/runs.mjs';
 import { runDiscussion, summonAgent } from '../src/summon.mjs';
 import { makeFakeCli, removeDir, runModule, srcUrl, startServer, tempDir, waitFor } from './helpers/util.mjs';
@@ -85,7 +85,7 @@ test('separate processes cannot exceed the number of calls at once', async () =>
   }
 });
 
-test('a woken agent is marked as woken and cannot wake others', async () => {
+test('a called agent can call others, and the chain stops there', async () => {
   const home = tempDir();
   const hub = open(home);
   const saved = process.env.AGENT_HUB_BIN_CLAUDE;
@@ -93,12 +93,39 @@ test('a woken agent is marked as woken and cannot wake others', async () => {
     process.env.AGENT_HUB_BIN_CLAUDE = makeFakeCli(home, 'claude', "process.stdin.resume(); process.stdin.on('end', () => console.log('depth=' + process.env.AGENT_HUB_CALL_DEPTH));");
     assert.equal((await summonAgent(hub, { target: 'claude', prompt: 'p' })).reply, 'depth=1');
     process.env.AGENT_HUB_CALL_DEPTH = '1';
+    assert.equal((await summonAgent(hub, { target: 'claude', prompt: 'p' })).reply, 'depth=2');
+    process.env.AGENT_HUB_CALL_DEPTH = '2';
     await assert.rejects(summonAgent(hub, { target: 'codex', prompt: 'p' }, answer), (e) => e.code === 'too_deep');
     await assert.rejects(runDiscussion(hub, { agents: ['codex', 'claude'], prompt: 'p' }, answer), (e) => e.code === 'too_deep');
   } finally {
     delete process.env.AGENT_HUB_CALL_DEPTH;
     if (saved === undefined) delete process.env.AGENT_HUB_BIN_CLAUDE; else process.env.AGENT_HUB_BIN_CLAUDE = saved;
     hub.close();
+    removeDir(home);
+  }
+});
+
+test('the chain is followed from the calls under way when an app does not pass its environment on', async () => {
+  const home = tempDir();
+  const as = (name) => new AgentHubDB({ homeDir: home, dbPath: path.join(home, 'hub.db'), agentName: name });
+  const [claude, codex, grok] = ['claude-code', 'codex', 'grok'].map(as);
+  const seen = [];
+  const nest = (hub, target, inner) => summonAgent(hub, { target, prompt: 'p' }, { runnerOverride: async () => { await inner?.(); return 'ok'; } });
+  try {
+    await nest(claude, 'codex', async () => {
+      seen.push(chainDepth(claude), chainDepth(codex));
+      await nest(codex, 'grok', async () => {
+        seen.push(chainDepth(grok));
+        await assert.rejects(nest(grok, 'claude'), (e) => e.code === 'too_deep');
+        await assert.rejects(nest(grok, 'codex'), (e) => e.code === 'too_deep');
+      });
+    });
+    assert.deepEqual(seen, [0, 1, 2]);
+    assert.equal(chainDepth(codex), 0, 'over when the calls are over');
+    await runDiscussion(claude, { agents: ['claude', 'codex'], prompt: 'p', max_rounds: 1 }, { runnerOverride: async () => { seen.push(chainDepth(claude)); return 'ok'; } });
+    assert.deepEqual(seen.slice(3), [0, 0], 'the one who asks is not deep in its own discussion');
+  } finally {
+    for (const h of [claude, codex, grok]) h.close();
     removeDir(home);
   }
 });

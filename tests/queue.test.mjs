@@ -110,7 +110,7 @@ test('Out of tokens: the job waits and tries again, or passes to another agent i
 });
 
 test('New jobs wait for their time, and stop at 2 stuck jobs in a row, the token limit, the daily limit or a full disk', () => lab(async (t) => {
-  const later = await t.add({ start_at: new Date(Date.now() + 1500).toISOString() });
+  const later = await t.add({ start_at: new Date(Date.now() + 60000).toISOString() });
   await idle(t);
   assert.equal(status(t, later), 'queued');
   await assert.rejects(t.add({ start_at: 'soon' }), /not a date/);

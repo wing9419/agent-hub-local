@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const NAMES = {
-  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', antigravity: 'Antigravity', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
+  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
   ollama: 'Local Ollama', user: 'You', 'web-dashboard': 'You (dashboard)', 'agent-hub': 'Agent Hub', all: 'everyone',
 };
 const nameOf = (a) => String(a || '').split(',').map((x) => NAMES[x.trim()] || x.trim()).join(', ');
@@ -140,7 +140,9 @@ function attentionCard(a) {
     h('div', { class: 'card-head' },
       h('div', {},
         h('div', {}, h('span', { class: 'title' }, a.title), label && h('span', { class: 'badge warn' }, label)),
-        a.detail && h('div', { class: 'line meta' }, a.detail, ' · ', when(a.at)),
+        a.detail && (a.run_id && a.detail.length > 160
+          ? [h('div', { class: 'line meta' }, when(a.at)), fold(`detail-${a.run_id}`, 'Details', h('div', { class: 'line meta pre' }, a.detail))]
+          : h('div', { class: 'line meta' }, a.detail, ' · ', when(a.at))),
         a.conflict_id && conflictDetails(a.conflict_id)),
       h('div', { class: 'actions' }, buttons)));
 }

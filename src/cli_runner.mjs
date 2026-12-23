@@ -1,9 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_ARG_PROMPT_CHARS = 28000; // Windows allows about 32,767 characters for a whole command line.
+
+const AGY_RIGHTS = JSON.stringify({ permissions: { allow: ['mcp(agent-hub/*)'] } }); // For this call only. agy does not save it.
 
 export function isWindowsScript(binary) {
   return process.platform === 'win32' && /\.(cmd|bat)$/i.test(String(binary || ''));
@@ -19,17 +22,33 @@ export function safeModelName(raw) {
   return model;
 }
 
+// Every called agent has the same rights: read files, change files in the folder it is started in, use the web, and use Agent Hub (also to call others).
+// Anything else follows the rules the user set in that app. "Approve everything" options are never used.
+function codexRights(home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')) {
+  let config = '';
+  try { config = fs.readFileSync(path.join(home, 'config.toml'), 'utf8'); } catch {}
+  const set = ['approval_policy=never', 'sandbox_mode=workspace-write'];
+  if (process.platform === 'win32' && Number(os.release().split('.')[2]) >= 26100) set.push('windows.sandbox=mxc'); // Without it Codex can only read. Needs Windows 11 24H2.
+  if (/^\s*\[mcp_servers\.agent-hub\]/m.test(config)) set.push('mcp_servers.agent-hub.default_tools_approval_mode=approve');
+  return set.flatMap((s) => ['-c', s]);
+}
+
 // Decides how each CLI receives its prompt. Everything that can read stdin does.
 export function buildCliCall(target, binary, prompt, modelOverride = '') {
   const model = safeModelName(modelOverride);
   if (target === 'codex') {
-    return { args: ['exec', '--skip-git-repo-check', ...(model ? ['-m', model] : []), '-'], stdinText: prompt };
+    return { args: ['exec', '--skip-git-repo-check', ...codexRights(), ...(model ? ['-m', model] : []), '-'], stdinText: prompt };
   }
   if (target === 'claude') {
-    return { args: ['-p', ...(model ? ['--model', model] : [])], stdinText: prompt };
+    return { args: ['-p', '--permission-mode', 'acceptEdits', '--allowedTools', 'mcp__agent-hub,WebSearch,WebFetch', ...(model ? ['--model', model] : [])], stdinText: prompt };
   }
   if (target === 'gemini') {
     return { args: model ? ['-m', model] : [], stdinText: prompt };
+  }
+  if (target === 'grok') {
+    // Its sandbox does not work on Windows, so it gets no command tool. Tools it may not use are left out, because it ends its whole answer at the first refusal.
+    return { args: ['--output-format', 'streaming-json', '--no-auto-update', '--tools', 'read_file,grep,list_dir,search_replace,write,web_search,web_fetch',
+      '--allow', 'Edit(./**)', '--allow', 'MCPTool(agent-hub__*)', '--allow', 'WebSearch', '--allow', 'WebFetch', ...(model ? ['--model', model] : []), '-p'], stdinText: prompt };
   }
   if (target === 'antigravity') {
     // agy has no documented way to read a plain-text prompt from stdin, so it goes in as one direct argument.
@@ -40,9 +59,9 @@ export function buildCliCall(target, binary, prompt, modelOverride = '') {
       throw new Error(`This prompt is too long for Antigravity (${prompt.length} characters, limit ${MAX_ARG_PROMPT_CHARS}). Shorten it or use a new topic.`);
     }
     // Without a mode agy uses "auto", which may change files in other Git projects without asking (seen with 1.6.2).
-    return { args: ['--mode', 'plan', '-p', prompt, ...(model ? ['--model', model] : [])], stdinText: '' };
+    return { args: ['--mode', 'accept-edits', '--settings', AGY_RIGHTS, '-p', prompt, ...(model ? ['--model', model] : [])], stdinText: '' };
   }
-  throw new Error(`Unsupported target "${target}". Use one of: codex, claude, gemini, antigravity, ollama.`);
+  throw new Error(`Unsupported target "${target}". Use one of: codex, claude, grok, gemini, antigravity, ollama.`);
 }
 
 export function killProcessTree(child) {
@@ -72,7 +91,7 @@ export class CliError extends Error {
 export function runCliAgent(binary, args, { cwd, timeoutMs, stdinText = '', env = {}, signal = null, onLine = null } = {}) {
   return new Promise((resolve, reject) => {
     const viaCmd = isWindowsScript(binary);
-    if (viaCmd && (/["%\r\n]/.test(binary) || args.some((a) => !/^[A-Za-z0-9._:/@,=-]*$/.test(a)))) {
+    if (viaCmd && (/["%\r\n]/.test(binary) || args.some((a) => !/^[A-Za-z0-9._:/@,=()*-]*$/.test(a)))) {
       return reject(new CliError(`Refusing to run an unusual program path or argument: ${binary}`, { kind: 'not_started' }));
     }
     if (signal?.aborted) return reject(new CliError('Cancelled before it started.', { kind: 'cancelled' }));
@@ -80,7 +99,7 @@ export function runCliAgent(binary, args, { cwd, timeoutMs, stdinText = '', env 
     let child;
     try {
       // For .cmd shims, args hold only fixed flags and a checked model name (see buildCliCall).
-      child = spawn(viaCmd ? [`"${binary}"`, ...args.map((a) => a || '""')].join(' ') : binary, viaCmd ? [] : args, {
+      child = spawn(viaCmd ? [`"${binary}"`, ...args.map((a) => (/^[^()*]+$/.test(a) ? a : `"${a}"`))].join(' ') : binary, viaCmd ? [] : args, {
         cwd: cwd && fs.existsSync(cwd) ? cwd : process.cwd(),
         windowsHide: true,
         shell: viaCmd,

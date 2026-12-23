@@ -23,7 +23,7 @@ const VERSION = say(N, 'Version you last read. Refused if it changed since.');
 const WHY = say(S, 'Why force is needed, logged for the other agent.');
 const STEPS = { type: 'array', items: { type: 'object', properties: { title: S, status: oneOf('pending', 'in_progress', 'done', 'blocked', 'skipped'), notes: S } } };
 const FILES = { ...LIST, maxItems: 20, description: 'Project files to send, e.g. "src/app.js:10-80". Needs project_slug or cwd. Use for reviews.' };
-const TIMEOUT = say(N, 'Seconds per answer, 10-900 (default 120). Use 600+ if code must be read. Late answers are still saved on the board.');
+const TIMEOUT = say(N, 'Seconds per answer, 10-900 (default 300). Use 600+ if code must be read. Late answers are still saved on the board.');
 
 export const TOOLS = [
   tool('hub_status', 'Device, sync state, projects, open tasks and recent handoffs.', { sync: say(B, 'Pull first (default true).') }, [], READ),
@@ -63,7 +63,7 @@ export const TOOLS = [
   }, ['body']),
   tool('read_messages', 'Read the Discussion Board.', { topic: S, task_id: S, project_slug: S, to_agent: S, limit: N, sync: say(B, 'Pull first (default true).') }, [], READ),
   tool('list_available_agents', 'Which agents can be woken on this PC.', {}, [], READ),
-  tool('summon_agent', 'Wake another agent, get its answer and post it on the board.', {
+  tool('summon_agent', 'Call another agent, get its answer and post it on the board. It can also change files in the project when asked.', {
     target: AGENT, prompt: S, topic: S, task_id: say(S, 'Task to share with it.'), project_slug: S, model: S, max_words: say(N, 'Rough answer length.'), files: FILES, cwd: S, timeout_sec: TIMEOUT, agent: S, sync: say(B, 'Default true.'),
   }, ['target', 'prompt']),
   tool('run_discussion', 'Let 2 or more agents discuss until they agree or the rounds end.', {

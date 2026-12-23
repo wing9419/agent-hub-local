@@ -33,11 +33,13 @@
     <div id="banner" class="banner hidden" role="status"></div>
 
     <section id="tab-tasks" role="tabpanel" aria-labelledby="t-tasks">
+      <div class="areas overview">
       <section id="attentionBox" class="hidden" aria-labelledby="h-attention">
         <h2 id="h-attention">Needs attention</h2>
         <div id="attentionList" class="list"></div>
       </section>
 
+      <div class="col jobs">
       <div class="head-row">
         <h2>Jobs</h2>
         <span class="meta" id="jobsLine"></span>
@@ -82,6 +84,8 @@
         </form>
       </details>
 
+      </div>
+      <div class="col tasks">
       <h2 id="h-working">Working now</h2>
       <div id="workingList" class="list"></div>
 
@@ -101,11 +105,15 @@
         </form>
       </details>
       <div id="tasksList" class="list"></div>
+      </div>
+      </div>
     </section>
 
     <section id="tab-board" role="tabpanel" aria-labelledby="t-board" class="hidden">
       <h2 class="sr-only">Discussions</h2>
       <div id="boardRuns" class="list"></div>
+      <div class="areas talk">
+      <div class="col compose">
       <details class="panel" open id="composeBox">
         <summary>Write a message or ask one agent</summary>
         <form id="formMsg" class="form">
@@ -116,6 +124,7 @@
               <option value="codex">Codex</option>
               <option value="claude">Claude</option>
               <option value="antigravity">Antigravity</option>
+              <option value="grok">Grok</option>
               <option value="gemini">Gemini CLI</option>
               <option value="ollama">Local Ollama (free)</option>
             </select></label>
@@ -137,6 +146,7 @@
             <label class="check"><input type="checkbox" class="disc-agent" value="codex" /> Codex</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="claude" /> Claude</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="antigravity" checked /> Antigravity</label>
+            <label class="check"><input type="checkbox" class="disc-agent" value="grok" /> Grok</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="gemini" /> Gemini CLI</label>
             <label class="check"><input type="checkbox" class="disc-agent" value="ollama" checked /> Local Ollama (free)</label>
           </fieldset>
@@ -150,7 +160,7 @@
               <label>Style
                 <select id="discMode"><option value="freeform" selected>Open discussion</option><option value="code-review">Code review</option><option value="senate">Senate (step by step)</option></select></label>
               <label>Summary written by
-                <select id="discChairman"><option value="">Nobody</option><option value="ollama">Local Ollama (free)</option><option value="antigravity">Antigravity</option><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
+                <select id="discChairman"><option value="">Nobody</option><option value="ollama">Local Ollama (free)</option><option value="antigravity">Antigravity</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="grok">Grok</option></select></label>
               <label>Word limit per answer <input id="discMaxWords" type="number" value="180" min="0" max="1000" /></label>
               <label class="check wide"><input id="discBlind" type="checkbox" checked /> First answers are independent, and names are hidden after that</label>
             </div>
@@ -158,12 +168,16 @@
           <div class="wide actions"><button class="primary">Start discussion</button><span class="meta" id="callCost"></span></div>
         </form>
       </details>
+      </div>
+      <div class="col messages">
       <div class="head-row">
         <h2>Messages</h2>
         <label class="inline">Topic <select id="topicFilter"><option value="">All topics</option></select></label>
       </div>
       <datalist id="topicNames"></datalist>
       <div id="messagesList" class="list"></div>
+      </div>
+      </div>
     </section>
 
     <section id="tab-memories" role="tabpanel" aria-labelledby="t-memories" class="hidden">
@@ -184,19 +198,25 @@
           <div class="wide actions"><button class="primary">Save</button></div>
         </form>
       </details>
-      <div id="memoriesList" class="list"></div>
+      <div id="memoriesList" class="list columns"></div>
     </section>
 
     <section id="tab-projects" role="tabpanel" aria-labelledby="t-projects" class="hidden">
       <h2 class="sr-only">Projects</h2>
-      <div id="projectsList" class="list"></div>
+      <div id="projectsList" class="list columns"></div>
     </section>
 
     <section id="tab-logs" role="tabpanel" aria-labelledby="t-logs" class="hidden">
+      <div class="areas half">
+      <div class="col">
       <h2>Calls to other agents</h2>
       <div id="runsList" class="list"></div>
+      </div>
+      <div class="col">
       <h2>Work log</h2>
       <div id="logsList" class="list"></div>
+      </div>
+      </div>
     </section>
   </main>
 

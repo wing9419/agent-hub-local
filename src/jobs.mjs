@@ -6,7 +6,7 @@ import { AGENTS } from './agents.mjs';
 import { PRIVATE_NAME, readAttachments } from './attach.mjs';
 import { CliError, killProcessTree, runCliAgent } from './cli_runner.mjs';
 import { HubError, newId, nowIso } from './db.mjs';
-import { callDepth, jobModel, loadLimits } from './limits.mjs';
+import { callDepth, chainDepth, jobModel, loadLimits } from './limits.mjs';
 import { countResult, dependents, getOptions, holdReason, readyJobs, WORKING } from './queue.mjs';
 import { agentName, describeFailure, finishRun, startRun } from './runs.mjs';
 import { sanitizeText } from './secret_guard.mjs';
@@ -64,7 +64,7 @@ function checkAgent(agents, name, role) {
 }
 
 export async function createJob(hub, input = {}, { agents = AGENTS } = {}) {
-  if (callDepth() > 0) throw new HubError('nested', 'An agent that the hub started cannot start jobs.', { status: 403 });
+  if (chainDepth(hub) > 0) throw new HubError('nested', 'An agent that the hub started cannot start jobs.', { status: 403 });
   const project = projectOf(hub, String(input.project_slug || input.project_id || ''));
   const request = sanitizeText(String(input.request || '').trim()).text;
   if (!request) throw new HubError('no_request', 'Say what should be changed (request).', { status: 400 });
@@ -177,7 +177,7 @@ export function failingPart(output) {
 const failureMark = (text) => crypto.createHash('sha1').update(text.replace(/[\d.]+/g, '#').replace(/job_[0-9a-f#]+/g, '')).digest('hex');
 
 // ---------- Tests ----------
-const LOGIN_NAMES = /AGENT_HUB|TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|^(?:CLAUDE|ANTHROPIC|OPENAI|CODEX|GEMINI|GOOGLE|AWS|AZURE|GH|GITHUB)(?:_|$)/i;
+const LOGIN_NAMES = /AGENT_HUB|TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|^(?:CLAUDE|ANTHROPIC|OPENAI|CODEX|GEMINI|GOOGLE|XAI|GROK|AWS|AZURE|GH|GITHUB)(?:_|$)/i;
 export function runTests(command, { cwd, signal, timeoutMs = TEST_MS }) {
   return new Promise((resolve) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !LOGIN_NAMES.test(k)));
@@ -242,7 +242,7 @@ const CAREFUL = [
   ['It changed tests.', /(?:^|\/)(?:tests?|__tests__|specs?)(?:\/|\.[^/]+$)|[._-](?:test|spec)s?\.[^/]+$|(?:^|\/)test_[^/]+$/i],
   ['It changed dependencies.', /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?|Cargo\.(?:toml|lock)|go\.(?:mod|sum)|Gemfile(?:\.lock)?|composer\.(?:json|lock)|pom\.xml|[^/]+\.(?:csproj|sln|gradle(?:\.kts)?|asmdef)|manifest\.json)$/i],
   ['It changed build scripts.', /(?:^|\/)(?:Makefile|CMakeLists\.txt|Dockerfile[^/]*|Jenkinsfile|[^/]+\.(?:sh|bash|bat|cmd|ps1|psm1|ya?ml|config\.[cm]?[jt]s))$|(?:^|\/)(?:\.github|\.husky|scripts)\//i],
-  ['It changed instructions for agents.', /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL)(?:\.local)?\.md$|(?:^|\/)\.(?:claude|codex|gemini|agents?|cursor|vscode)\//i],
+  ['It changed instructions for agents.', /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|SKILL)(?:\.local)?\.md$|(?:^|\/)\.(?:claude|codex|grok|gemini|agents?|cursor|vscode)\//i],
   ['It changed Git settings.', /(?:^|\/)\.git[a-z]+$/i],
 ];
 export function reasonsForTap({ files, lines }, testState, command = '') {

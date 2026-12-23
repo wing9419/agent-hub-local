@@ -1,6 +1,6 @@
 # Agent Hub
 
-Agent Hub lets the coding agents on your PC (Codex, Claude Code, Antigravity, Gemini CLI and local Ollama models) work together:
+Agent Hub lets the coding agents on your PC (Codex, Claude Code, Antigravity, Grok Build, Gemini CLI and local Ollama models) work together:
 
 - **Jobs:** one agent changes your code, the hub runs your tests, a different agent reviews the change, and you decide whether to keep it. Your project stays as it is until you press **Accept**.
 - **Shared tasks and memory:** one agent can continue where another stopped, for example when it runs out of tokens.
@@ -10,6 +10,7 @@ Everything runs and is stored on your own PC. There is nothing to install beside
 
 ## Read this first
 - **Agents write code, and that code is then run on your PC** by your test command, with your rights. The hub does not lock it in. Only use jobs on projects where that is fine for you.
+- **Agents you call can change files directly.** Since 1.8.0, Codex, Claude, Antigravity and Grok can edit files in the project folder you call them for, use the web, and call other agents. They are told to change files only when you ask for it, but nothing asks you first. Keep the project in Git. If you want to check a change before it reaches your files, use a job.
 - **The dashboard has no login.** Only this PC can open it, but any program running under your account could use it.
 - **The password filter cannot catch everything.** Known key formats are hidden before anything is saved, but never put passwords or keys in the hub.
 - Agents use your own accounts and their limits. The hub does not add any cost of its own.
@@ -17,7 +18,7 @@ Everything runs and is stored on your own PC. There is nothing to install beside
 
 ## What you need
 - [Node.js](https://nodejs.org) 22.5 or newer, and [Git](https://git-scm.com).
-- At least two of these, installed and signed in: Codex CLI, Claude Code, Antigravity CLI (`agy`), Gemini CLI, [Ollama](https://ollama.com) with a model. Jobs need two, because nobody reviews their own work.
+- At least two of these, installed and signed in: Codex CLI, Claude Code, Antigravity CLI (`agy`), Grok Build, Gemini CLI, [Ollama](https://ollama.com) with a model. Jobs need two, because nobody reviews their own work.
 
 ### What was really tested
 | Agent | Passed the job trial | System |
@@ -26,9 +27,10 @@ Everything runs and is stored on your own PC. There is nothing to install beside
 | Claude Code 2.1 | Yes, edits files directly | Windows 11 |
 | Antigravity CLI 1.6 | Yes, edits files directly. Its start costs far more tokens than the others (about 33,000 for each call). | Windows 11 |
 | Ollama | No. A 9B model (qwen3.5) wrote a correct fix, but approved a change with a clear mistake in it. A larger model may pass, so run the trial with yours. | Windows 11 |
+| Grok Build 2.0.25 | Yes, edits files directly | Windows 11 |
 | Gemini CLI | Not tested | |
 
-macOS and Linux were not tested. On Windows, Codex needs Windows 11 24H2 or newer to edit files safely.
+macOS and Linux were not tested. On Windows, Codex needs Windows 11 24H2 or newer to edit files safely. The setup does not connect Grok to the hub yet: the hub can call Grok, but Grok can only use the shared tasks and call others after you add the `agent-hub` server to `~/.grok/config.toml` yourself.
 
 ## Install
 ```
@@ -111,18 +113,20 @@ Tasks, messages, memories, the names of your devices and your project folders ar
 - Pass `files` (such as `src/app.js` or `src/app.js:10-80`) to send project files with the question. A woken Codex often cannot open files itself. Files that usually hold secrets, such as `.env`, are refused.
 - `consensus_reached` is true only if every agent that was asked agreed. If one dropped out, `agreed_by` lists those who agreed.
 - `timeout_sec` can be up to 900. Allow 600 or more when an agent has to read code.
+- Called agents have equal rights. Codex, Claude, Grok and Antigravity can read files, change files in the project folder they are called for, use the web, and call other agents through the hub. Changes are made directly in that folder, so keep it in Git. Gemini CLI and Ollama only answer with text.
+- Commands are the exception: each app decides that itself. Codex runs them in its sandbox (on Windows this needs Windows 11 24H2). Grok gets no command tool, because its sandbox does not work on Windows.
 - With a `task_id`, the woken agent also gets the user's exact words.
 
 Limits are read from `settings.json` in the hub's data folder (`~/.agent-hub`). They cannot be changed through the API or MCP tools.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `daily_call_cap` | 60 | Calls per day to Codex, Claude, Antigravity and Gemini. Local Ollama is not counted. |
+| `daily_call_cap` | 60 | Calls per day to Codex, Claude, Antigravity, Grok and Gemini. Local Ollama is not counted. |
 | `max_concurrent_calls` | 3 | Calls running at the same time. |
-| `max_call_depth` | 1 | 1 means a woken agent cannot wake others. |
+| `max_call_depth` | 2 | 2 means a called agent can call others, and those cannot call any further. 1 turns that off. |
 | `discussion_time_limit_sec` | 900 | Total time for one discussion. |
 
-The hub counts calls, not money or tokens. The depth limit depends on the agent's app passing its environment on to the hub. The daily cap applies either way.
+The hub counts calls, not money or tokens. The depth is also worked out from the calls under way, because not every app passes its environment on. The daily cap applies either way.
 
 ## Security and Privacy
 - The dashboard listens only on this PC and refuses requests from other websites or with a forged host name. It has no login, so any program running under your account can use it.
