@@ -1,75 +1,27 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import readline from 'node:readline/promises';
 import { AgentHubDB, HUB_HOME } from './src/db.mjs';
+import { apply, changes, preview, settingsFiles, undo } from './src/setup.mjs';
+import { sanitizeText } from './src/secret_guard.mjs';
 import { saveSyncConfig } from './src/sync.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MCP_SCRIPT = path.join(__dirname, 'src', 'mcp_server.mjs');
-const HOME = os.homedir();
 
 function parseCliArgs(argv) {
-  const out = { syncRepo: '', branch: 'main', project: '' };
+  const out = { syncRepo: '', branch: 'main', yes: false, only: [], undo: '', list: false, project: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--sync-repo' && argv[i + 1]) { out.syncRepo = argv[++i]; }
-    else if (a === '--add-project' && argv[i + 1]) { out.project = path.resolve(argv[++i]); }
+    else if (a === '--yes') { out.yes = true; }
+    else if (a === '--only' && argv[i + 1]) { out.only = argv[++i].split(',').map((x) => x.trim()).filter(Boolean); }
+    else if (a === '--undo' && argv[i + 1]) { out.undo = argv[++i]; }
+    else if (a === '--list') { out.list = true; }
     else if (a === '--branch' && argv[i + 1]) { out.branch = argv[++i]; }
+    else if (a === '--add-project' && argv[i + 1]) { out.project = path.resolve(argv[++i]); }
+    else { console.error(`Not known: ${a}. You can use --yes, --only NAMES, --undo ID or all, --list, --add-project FOLDER, --sync-repo URL and --branch NAME.`); process.exit(1); }
   }
   return out;
-}
-
-function resolveRuntime() {
-  if (process.platform === 'win32') {
-    const agyExe = path.join(process.env.LOCALAPPDATA || path.join(HOME, 'AppData', 'Local'), 'Programs', 'antigravity', 'Antigravity.exe');
-    if (fs.existsSync(agyExe)) {
-      return { command: agyExe, args: [MCP_SCRIPT], baseEnv: { ELECTRON_RUN_AS_NODE: '1' } };
-    }
-  }
-  return { command: process.execPath || 'node', args: [MCP_SCRIPT], baseEnv: {} };
-}
-
-function patchJsonMcpFile(filePath, serverEntry, createIfMissing = false) {
-  if (!fs.existsSync(filePath)) {
-    if (!createIfMissing) return { status: 'skipped (not installed)', path: filePath };
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify({ mcpServers: { 'agent-hub': serverEntry } }, null, 2) + '\n', 'utf8');
-    return { status: 'created', path: filePath };
-  }
-  const raw = fs.readFileSync(filePath, 'utf8');
-  if (!fs.existsSync(`${filePath}.before-agent-hub`)) fs.writeFileSync(`${filePath}.before-agent-hub`, raw, 'utf8'); // To go back, rename this copy.
-  const parsed = raw.trim() ? JSON.parse(raw) : {};
-  if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') parsed.mcpServers = {};
-  parsed.mcpServers['agent-hub'] = serverEntry;
-  fs.writeFileSync(filePath, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
-  return { status: 'updated', path: filePath };
-}
-
-// Codex and Grok keep their servers in the same kind of file.
-function patchToml(filePath, runtime, agent) {
-  if (!fs.existsSync(path.dirname(filePath))) return { status: 'skipped (not installed)', path: filePath };
-  let raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
-  if (raw && !fs.existsSync(`${filePath}.before-agent-hub`)) fs.writeFileSync(`${filePath}.before-agent-hub`, raw, 'utf8');
-  const block = [
-    '',
-    '[mcp_servers.agent-hub]',
-    `command = ${JSON.stringify(runtime.command)}`,
-    `args = [${runtime.args.map((a) => JSON.stringify(a)).join(', ')}]`,
-    '[mcp_servers.agent-hub.env]',
-    ...Object.entries({ ...runtime.baseEnv, AGENT_HUB_AGENT: agent }).map(([k, v]) => `${k} = ${JSON.stringify(v)}`),
-    '',
-  ].join('\n');
-
-  const sectionRe = /\r?\n?\[mcp_servers\.agent-hub\][\s\S]*?(?=\r?\n\[(?!(?:mcp_servers\.agent-hub\.))|$)/;
-  if (sectionRe.test(raw)) {
-    raw = raw.replace(sectionRe, () => block);
-  } else {
-    raw = raw.trimEnd() + '\n' + block;
-  }
-  fs.writeFileSync(filePath, raw, 'utf8');
-  return { status: 'updated', path: filePath };
 }
 
 const opts = parseCliArgs(process.argv.slice(2));
@@ -82,49 +34,74 @@ if (opts.project) { // Only registers a project and leaves everything else alone
   console.log(`Registered ${project.slug}: ${opts.project}`);
   process.exit(0);
 }
-const runtime = resolveRuntime();
-const appData = process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
+const files = settingsFiles();
+const say = (l = '') => console.log(l);
+const indent = (s) => s.split('\n').map((l) => `    ${l}`).join('\n');
 
-const claudeDesktopPath = process.platform === 'win32'
-  ? path.join(appData, 'Claude', 'claude_desktop_config.json')
-  : process.platform === 'darwin'
-    ? path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
-    : path.join(HOME, '.config', 'Claude', 'claude_desktop_config.json');
+function fail(message) { console.error(message); process.exit(1); }
 
-const targets = [
-  { name: 'Antigravity', path: path.join(HOME, '.gemini', 'config', 'mcp_config.json'), agent: 'antigravity', create: fs.existsSync(path.join(HOME, '.gemini', 'config')) },
-  { name: 'Gemini CLI', path: path.join(HOME, '.gemini', 'settings.json'), agent: 'gemini-cli', create: fs.existsSync(path.join(HOME, '.gemini')) },
-  { name: 'Claude Desktop', path: claudeDesktopPath, agent: 'claude-desktop', create: fs.existsSync(path.dirname(claudeDesktopPath)) },
-  { name: 'Claude Code', path: path.join(HOME, '.claude.json'), agent: 'claude-code', create: false },
-];
-
-console.log(`Using runtime: ${runtime.command}`);
-for (const t of targets) {
-  const entry = {
-    command: runtime.command,
-    args: runtime.args,
-    env: { ...runtime.baseEnv, AGENT_HUB_AGENT: t.agent },
-  };
-  const res = patchJsonMcpFile(t.path, entry, t.create);
-  console.log(`- ${t.name}: ${res.status} (${res.path})`);
+if (opts.undo) {
+  const all = opts.undo === 'all';
+  const list = all ? changes(HUB_HOME).filter((c) => !c.undone_at).reverse() : changes(HUB_HOME).filter((c) => c.id === opts.undo);
+  if (!list.length) fail(all ? 'There is nothing to undo.' : `This setup change is not known: ${opts.undo}`);
+  let problem = false;
+  for (const c of list) {
+    try { say(`- ${c.path}: ${undo(HUB_HOME, c.id, files).message}`); } catch (err) { problem = true; say(`- ${c.path}: ${err.message}`); if (err.extra?.diff) say(indent(err.extra.diff)); }
+  }
+  process.exit(problem ? 1 : 0);
+}
+if (opts.list) {
+  const done = changes(HUB_HOME);
+  for (const c of done) say(`${c.id}  ${c.at.slice(0, 16).replace('T', ' ')}  ${c.path}${c.damaged ? 'the record is damaged' : ''}${c.undone_at ? '  (undone)' : ''}`);
+  if (!done.length) say('Setup has not changed anything yet.');
+  process.exit(0);
 }
 
-for (const [name, dir, agent] of [['Codex CLI', '.codex', 'codex'], ['Grok Build', '.grok', 'grok']]) {
-  const res = patchToml(path.join(HOME, dir, 'config.toml'), runtime, agent);
-  console.log(`- ${name}: ${res.status} (${res.path})`);
+const wrong = opts.only.filter((id) => !files.some((f) => f.id === id));
+if (wrong.length) fail(`Not known: ${wrong.join(', ')}. Choose from: ${files.map((f) => f.id).join(', ')}`);
+const plans = files.filter((f) => !opts.only.length || opts.only.includes(f.id)).map((f) => ({ f, p: preview(f) }));
+for (const { f, p } of plans) {
+  say(`- ${p.apps} (${f.id}): ${{ create: 'will be set up', add: 'will be set up', update: 'will be corrected', none: 'already set up', skip: 'skipped', refuse: 'not changed' }[p.action]}. ${p.action === 'none' ? '' : p.message}`.trimEnd());
+  if (p.diff) say(`    ${p.path}${p.shared ? `\n    ${p.shared}` : ''}\n${indent(p.diff)}`);
+}
+const repo = opts.syncRepo;
+const secret = (() => { try { const u = new URL(repo); return Boolean(u.password || (u.username && /^https?:$/.test(u.protocol))); } catch { return repo.includes('://'); } })();
+if (repo && (secret || !/^((https?|ssh|file):\/\/[^\s?#]+|[\w.-]+@[\w.-]+:[^\s?#]+)$/.test(repo) || sanitizeText(repo).text !== repo)) {
+  fail('This is not an address Agent Hub can use for sync. Give a plain one, for example https://github.com/you/agent-hub-data.git, without a name, password or token in it. Git asks for those itself.');
+}
+if (repo) say(`- GitHub sync: will use ${repo} (${opts.branch})`);
+const todo = plans.filter(({ p }) => p.diff);
+const any = todo.length > 0 || Boolean(repo);
+let go = opts.yes || !any;
+if (!go) {
+  if (process.stdin.isTTY) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    go = /^y(es)?$/i.test((await rl.question('\nMake these changes? A copy of each file is kept. [y/N] ')).trim());
+    rl.close();
+  }
+  if (!go) say('\nNothing was changed. Run it again with --yes to make these changes, or with --only and the names in brackets to choose.');
+}
+let failed = false;
+if (go) {
+  for (const { f, p } of todo) {
+    try { const done = apply(HUB_HOME, f, { expectedSha: p.sha }); say(`- ${f.id}: ${done.message} To undo: node setup_clients.mjs --undo ${done.change_id}`); } catch (err) { failed = true; say(`- ${f.id}: ${err.message}`); }
+  }
+  if (todo.length) say('\nClose these apps completely and open them again. The Apps page of the dashboard then shows which ones are really connected.');
 }
 
-if (opts.syncRepo) {
-  const cfgPath = saveSyncConfig({
+if (go && opts.syncRepo) {
+  saveSyncConfig({
     enabled: true,
     mode: 'git',
     repoUrl: opts.syncRepo,
     branch: opts.branch,
     localRepoDir: path.join(HUB_HOME, 'sync-repo'),
   });
-  console.log(`- Saved GitHub sync config: ${cfgPath} -> ${opts.syncRepo}`);
+  say(`- GitHub sync now uses ${repo}.`);
 }
 
+if (!go) process.exit(0);
 const hub = new AgentHubDB({ agentName: 'setup' });
 console.log(`Device ID: ${hub.device.deviceId} | DB: ${hub.dbPath}`);
 hub.close();
+if (failed) process.exitCode = 1;

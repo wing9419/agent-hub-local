@@ -45,7 +45,27 @@ cd agent-hub-local
 ```
 node setup_clients.mjs
 ```
-This adds an `agent-hub` entry to the settings of the agent apps it finds. A copy of each file from before is kept next to it, ending in `.before-agent-hub`. Restart those apps afterwards.
+This shows what it would add to the settings of the agent apps it finds, and asks before it changes anything. Restart those apps afterwards. The **Apps** page of the dashboard does the same, and shows which apps are really connected. See [Connecting apps](#connecting-apps).
+
+## Connecting apps
+Open **Apps** on the dashboard, or run `node setup_clients.mjs`. Both show the exact change first and keep a copy of the settings file on this PC.
+
+| Command | What it does |
+|---|---|
+| `node setup_clients.mjs` | Shows the changes, then asks. Without a terminal to ask in, it changes nothing. |
+| `--yes` | Makes the changes without asking. |
+| `--only codex,grok,cursor` | Only these settings files. For all of Grok, use `grok,cursor`. |
+| `--list` | Earlier changes, with their numbers. |
+| `--undo ID` or `--undo all` | Puts the settings back. |
+
+- Only the `agent-hub` entry is changed. Running setup again changes nothing. A settings file that is broken, or written in a way setup does not know, is left alone and you are told why.
+- **Undo** gives back the exact file if nothing else changed in it. If you changed other settings since then, only the `agent-hub` entry is put back. If that entry itself was changed, undo refuses and shows the difference without its values.
+- **Restart the app yourself after setup.** The hub never closes or restarts an app.
+- **Connected** means that the app itself started the hub and loaded its tools. An installed program, correct settings or a passed **Test settings** do not count. A closed app is shown as closed, not as failed.
+- If the hub cannot tell which app is connected, it says so and counts neither.
+- Whether an app is signed in is only known from the last time the hub called it. The hub does not test this, because that would use tokens.
+- **Grok has two settings files.** The command line uses `~/.grok/config.toml`. Grok Build desktop uses `~/.cursor/mcp.json`, which Cursor reads too, so both use the same agent name in the hub. Grok chats that run in the cloud cannot reach this PC.
+- Windows that still run Agent Hub 1.9 or older cannot report themselves. The hub looks for them in the list of running programs and asks you to restart them.
 
 ## Your first job
 1. **Register your project.** It has to be a Git repository with at least one commit. From the hub's folder:
@@ -120,7 +140,7 @@ node setup_clients.mjs --sync-repo https://github.com/YOUR-NAME/YOUR-PRIVATE-REP
   - In a Git project this is stored in its own Git data under `refs/agent-hub`. Your branch, index and commits stay as they are, and a normal `git push` does not send it (`git push --mirror` does).
   - For a folder without Git the hub keeps the copy itself, without `.env` files and generated folders such as `node_modules` and Unity's `Library`. The first call for such a folder can take longer to start.
   - Files that Git ignores are not remembered, and there is no restore point if more than 300 MB of files are not saved in Git. The answer says so.
-- After an update, agent apps that were already open keep using the old hub code until you restart them. They appear under **Needs attention**, and their agent is told too. Windows opened with 1.8 or older cannot report this.
+- After an update, agent apps that were already open keep using the old hub code until you restart them. They appear under **Needs attention** and on the **Apps** page, and their agent is told too.
 - Commands are the exception: each app decides that itself. Codex runs them in its sandbox (on Windows this needs Windows 11 24H2). Grok gets no command tool, because its sandbox does not work on Windows. Antigravity's commands are refused too.
 - With a `task_id`, the woken agent also gets the user's exact words.
 
@@ -145,7 +165,7 @@ A checked copy of the database is saved every day in `~/.agent-hub/backups` (the
 
 ## Remove it
 1. Quit it from the tray icon, and close your agent apps.
-2. Remove the `agent-hub` entry from the settings of each agent app, or put the `.before-agent-hub` copies back.
+2. Run `node setup_clients.mjs --undo all`, or remove the `agent-hub` entry from the settings of each agent app. Setup from 1.9 or older kept copies ending in `.before-agent-hub` next to the settings files.
 3. Delete this folder, and `.agent-hub` in your user folder. That second one holds all tasks, memories and backups.
 
 ## Development

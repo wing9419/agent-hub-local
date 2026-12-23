@@ -1,7 +1,8 @@
 import readline from 'node:readline';
 import { startDailyBackups } from './backup.mjs';
+import { trackClient } from './clients.mjs';
 import { AgentHubDB, HUB_VERSION, HubError } from './db.mjs';
-import { detectAvailableAgents, runDiscussion, summonAgent } from './summon.mjs';
+import { detectAvailableAgents, runDiscussion, summonAgent, withLastCall } from './summon.mjs';
 import { createJob, getJob, listJobs, planJobs } from './jobs.mjs';
 import { sweepInterruptedRuns } from './runs.mjs';
 import { claimTask, inspectProjectGitState, syncBoth, syncPull, syncPush } from './sync.mjs';
@@ -12,6 +13,7 @@ const hub = new AgentHubDB();
 sweepInterruptedRuns(hub);
 startDailyBackups(hub);
 reportWindow(hub);
+const app = trackClient(hub);
 let toldOldCode = false;
 
 function sendMessage(msg) {
@@ -43,7 +45,9 @@ async function handleToolCall(name, args = {}) {
       if (args.sync !== false) {
         syncRes = await syncPull(hub, { timeoutMs: 5000 });
       }
-      return makeTextResult({ ...hub.getStatus(), sync_pull: syncRes });
+      await Promise.race([app.state.ready, new Promise((r) => setTimeout(r, 5000).unref())]); // Which app this is may still be looked up.
+      const connection = { app: app.state.app || 'unknown', agent: hub.defaultAgent, hub_version: HUB_VERSION };
+      return makeTextResult({ connection, ...hub.getStatus(), sync_pull: syncRes });
     }
     case 'upsert_project': {
       const out = hub.upsertProject(args);
@@ -124,7 +128,7 @@ async function handleToolCall(name, args = {}) {
       return makeTextResult({ ok: true, messages, sync_pull: syncRes });
     }
     case 'list_available_agents': {
-      const agents = await detectAvailableAgents();
+      const agents = withLastCall(hub, await detectAvailableAgents());
       return makeTextResult({ ok: true, device: hub.device, agents });
     }
     case 'summon_agent': {
@@ -161,6 +165,7 @@ rl.on('line', async (line) => {
     return;
   }
   const { id, method, params } = req;
+  app.hello(params?.clientInfo || params?._meta?.['io.modelcontextprotocol/clientInfo']);
   if (method === 'notifications/initialized' || method === 'initialized') return;
   if (id === undefined || id === null) return;
 
@@ -176,9 +181,11 @@ rl.on('line', async (line) => {
       return sendResult(id, {});
     }
     if (method === 'tools/list') {
+      app.listed();
       return sendResult(id, { tools: TOOLS });
     }
     if (method === 'tools/call') {
+      app.used();
       const result = await handleToolCall(params?.name, params?.arguments || {});
       const notice = oldCodeNotice();
       if (notice && (!toldOldCode || params?.name === 'hub_status')) { result.content.push({ type: 'text', text: notice }); toldOldCode = true; }

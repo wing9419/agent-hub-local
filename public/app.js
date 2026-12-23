@@ -3,9 +3,10 @@
 
 const $ = (id) => document.getElementById(id);
 const NAMES = {
-  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', 'claude-desktop': 'Claude Desktop', antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
+  codex: 'Codex', claude: 'Claude', 'claude-code': 'Claude', 'claude-desktop': 'Claude Desktop', cursor: 'Cursor', antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini CLI', 'gemini-cli': 'Gemini CLI',
   ollama: 'Local Ollama', user: 'You', 'web-dashboard': 'You (dashboard)', 'agent-hub': 'Agent Hub', all: 'everyone',
 };
+const APP_NAMES = { 'codex-cli': 'Codex CLI', 'codex-app': 'Codex app', 'claude-code': 'Claude Code', 'claude-desktop': 'Claude Desktop', antigravity: 'Antigravity', agy: 'Antigravity CLI', 'grok-cli': 'Grok CLI', 'grok-app': 'Grok Build desktop', cursor: 'Cursor', 'gemini-cli': 'Gemini CLI' };
 const nameOf = (a) => String(a || '').split(',').map((x) => NAMES[x.trim()] || x.trim()).join(', ');
 const STATUS = {
   handed_off: ['Waiting to be taken over', 'warn'], in_progress: ['In progress', 'info'], blocked: ['Blocked', 'bad'], todo: ['To do', ''], done: ['Done', 'good'],
@@ -125,7 +126,8 @@ const projectName = (id) => status?.projects.find((p) => p.id === id)?.name || '
 function attentionCard(a) {
   if (a.type === 'old_window') {
     const own = a.agent === 'web-dashboard';
-    a = { ...a, title: own ? `This dashboard still runs Agent Hub ${a.version}` : `${a.count > 1 ? `${a.count} ${nameOf(a.agent)} windows still run` : `${nameOf(a.agent)} still runs`} Agent Hub ${a.version}`,
+    const who = a.clients?.length === 1 ? (APP_NAMES[a.clients[0]] || nameOf(a.agent)) : nameOf(a.agent);
+    a = { ...a, title: own ? `This dashboard still runs Agent Hub ${a.version}` : `${a.count > 1 ? `${a.count} ${who} windows still run` : `${who} still runs`} Agent Hub ${a.version}`,
       detail: own ? `Version ${a.installed} is installed. Choose Restart in the Agent Hub menu near the clock.` : `Version ${a.installed} is installed. Close and reopen the app to use the new rules.` };
   }
   const bad = ['failed_call', 'sync_error', 'backup', 'settings'].includes(a.type);
@@ -140,6 +142,7 @@ function attentionCard(a) {
     if (a.type !== 'blocked') button('copy', 'Copy takeover prompt', () => copyTakeover(a.task_id));
     button('show', 'Show task', () => showTask(a.task_id));
   }
+  if (a.type === 'first_app' || (a.type === 'old_window' && a.agent !== 'web-dashboard')) button(`apps-${a.agent || ''}`, 'Open Apps', () => $('t-apps').click());
   const label = { waiting_handoff: 'Ready to take over', abandoned: 'Looks forgotten', expired_lease: 'Gone quiet', blocked: 'Blocked' }[a.type];
   return h('article', { class: `card attention ${bad ? 'err' : ''}` },
     h('div', { class: 'card-head' },
@@ -529,6 +532,77 @@ function drawProjects() {
     (p.device_paths || []).map((d) => h('div', { class: 'line meta' }, `${d.device_id}: `, h('code', {}, d.local_path))))) : [empty('No projects yet.')]);
 }
 
+// ---------- Apps ----------
+const APP_TONE = { connected: 'good', restart: 'warn', broken: 'bad', unknown: 'warn', starting: 'info', not_set_up: 'info' };
+
+function confirmSetup(p, name) {
+  $('setupTitle').textContent = p.action === 'update' ? `Correct the settings of ${name}?` : `Set up ${name} for Agent Hub?`;
+  $('setupText').textContent = [`This changes ${p.path}.`, p.shared, p.message].filter(Boolean).join(' ');
+  $('setupDiff').textContent = p.diff;
+  $('setupYes').textContent = p.action === 'update' ? 'Correct' : 'Set up';
+  const box = $('setupBox');
+  return new Promise((resolve) => {
+    box.returnValue = '';
+    box.addEventListener('close', () => resolve(box.returnValue === 'yes'), { once: true });
+    box.showModal();
+    $('setupNo').focus();
+  });
+}
+$('setupNo').onclick = () => $('setupBox').close();
+$('setupYes').onclick = () => $('setupBox').close('yes');
+
+function appCard(c) {
+  const btn = (key, label, fn, cls) => h('button', { class: cls, data: { key: `${key}-${c.id}` }, onclick: (e) => act(e.currentTarget, async () => { try { await fn(); } finally { await loadApps(); } }) }, label);
+  const connect = async () => {
+    const p = await api(`/api/setup/${c.file}/preview`, {});
+    if (!p.diff) { toast(p.message, p.action === 'refuse'); return; }
+    if (!await confirmSetup(p, c.name)) return;
+    const done = await api(`/api/setup/${c.file}/apply`, { sha: p.sha });
+    toast(done.message);
+  };
+  const back = async () => {
+    if (!await ask(`Undo the setup of ${c.name}?`, `${c.path} goes back to how it was before. If you changed something else in it since then, only the Agent Hub entry is put back. ${c.shared}`.trim(), 'Undo setup')) return;
+    toast((await api(`/api/setup/${c.undo.id}/undo`, {})).message);
+  };
+  const test = async () => { const r = await api(`/api/setup/${c.file}/check`, {}); toast(r.ok ? `${r.message} The app itself was not tested.` : r.message, !r.ok); };
+  const call = c.last_call;
+  const facts = [
+    ['Settings file', h('code', {}, c.path)],
+    c.shared && ['Shared', c.shared],
+    c.says && ['Calls itself', `${c.says}${c.app_version ? ` ${c.app_version}` : ''}${c.started_by ? `, started by ${c.started_by}` : ''}`],
+    c.hub_version && ['Agent Hub version', c.hub_version],
+    c.last_call !== null || ['codex-cli', 'claude-code', 'agy', 'grok-cli', 'gemini-cli'].includes(c.id) ? ['Signed in', !call || call.signed_in === null ? 'Not known. The hub does not test this, because it would use tokens.' : [call.signed_in ? 'Yes, when it was last called ' : 'No, when it was last called ', when(call.at)]] : null,
+    c.check && ['Last test', [c.check.message, ' ', when(c.check.at)]],
+  ].filter(Boolean);
+  return h('article', { class: `card ${c.state === 'restart' ? 'attention' : c.state === 'broken' ? 'attention err' : ''}` },
+    h('div', {}, h('span', { class: 'title' }, c.name), h('span', { class: `badge ${APP_TONE[c.state] || ''}` }, c.label)),
+    h('div', { class: 'line' }, c.detail),
+    c.next && h('div', { class: 'line next' }, 'Next: ', c.next),
+    c.hint && h('div', { class: 'line meta' }, c.hint),
+    c.state === 'closed' && c.last_seen && h('div', { class: 'line meta' }, 'Last open ', when(c.last_seen)),
+    (c.setup || c.undo || c.can_check) && h('div', { class: 'actions line' },
+      c.setup && btn('setup', c.setup === 'add' ? 'Set up' : 'Correct settings', connect, 'primary'),
+      c.can_check && btn('check', 'Test settings', test),
+      c.undo && btn('undo', 'Undo setup', back)),
+    fold(`app-${c.id}`, 'Details', h('dl', { class: 'facts' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))));
+}
+
+async function loadApps() {
+  const { version, clients, unknown } = await api('/api/clients');
+  const here = clients.filter((c) => c.state !== 'not_found');
+  const gone = clients.filter((c) => c.state === 'not_found');
+  $('appsLine').textContent = `${here.filter((c) => c.state === 'connected').length} of ${here.length} connected now · Agent Hub ${version}`;
+  draw('appsList', [here, unknown], () => [
+    ...here.map(appCard),
+    ...unknown.map((u) => h('article', { class: 'card attention' },
+      h('div', {}, h('span', { class: 'title' }, u.maybe.length ? u.maybe.join(' or ') : 'Unknown app'), h('span', { class: 'badge warn' }, u.old ? 'Restart needed' : 'Not verified')),
+      h('div', { class: 'line' }, u.maybe.length ? 'Something uses Agent Hub, but it does not say which of these it is, so neither counts as connected.' : `${u.says ? `An app that calls itself "${u.says}"` : 'An app'} uses Agent Hub${u.started_by ? `, started by ${u.started_by}` : ''}. The hub does not know this app, so it does not count as connected.`),
+      u.old && h('div', { class: 'line next' }, `Next: It uses ${u.hub_version ? `Agent Hub ${u.hub_version}` : 'an older Agent Hub'}. Close that app completely and open it again.`))),
+    !here.length && !unknown.length && empty('No agent app was found on this PC. Install one, for example Codex, Claude Code, Antigravity or Grok Build.'),
+  ]);
+  draw('appsMissing', gone.map((c) => c.name), () => gone.length ? [h('p', { class: 'meta' }, `Not found on this PC: ${gone.map((c) => c.name).join(', ')}.`)] : []);
+}
+
 // The files an agent changed when it was called, with a way back.
 function restoreBlock(r) {
   const p = r.restore;
@@ -642,6 +716,7 @@ function banner(text) {
 async function loadTab() {
   if (!status) return;
   try {
+    if (tab === 'apps') await loadApps();
     if (tab === 'board') await Promise.all([loadBoard(), loadAgents()]);
     if (tab === 'memories') await loadMemories();
     if (tab === 'logs') await loadLogs();

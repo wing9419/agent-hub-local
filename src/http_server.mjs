@@ -9,7 +9,9 @@ import { detectAvailableAgents, runDiscussion, summonAgent } from './summon.mjs'
 import { AGENTS } from './agents.mjs';
 import { getOptions, holdReason, setOptions, summary } from './queue.mjs';
 import { createJob, decidePlan, getJob, getTrial, jobDiff, JobRunner, jobSettings, listJobs, setJobSettings } from './jobs.mjs';
+import { checkFile, clientRows } from './clients.mjs';
 import { putBack } from './restore.mjs';
+import { apply, preview, settingsFiles, undo } from './setup.mjs';
 import { runTrial } from './trial.mjs';
 import { getRun, listRuns, requestCancel, sweepInterruptedRuns } from './runs.mjs';
 import { claimTask, inspectProjectGitState, loadSyncConfig, syncBoth, syncPull, syncPush } from './sync.mjs';
@@ -24,6 +26,7 @@ const hub = new AgentHubDB({ agentName: process.env.AGENT_HUB_AGENT || 'web-dash
 
 const runner = new JobRunner(hub);
 const trials = new Map(); // Trials that are running now.
+const checks = new Map(); // The last test of each settings file.
 
 // Accepting work and changing its rules is only for the user. The dashboard page sends this browser header and agent tools do not have these actions.
 // The dashboard has no login, so a program on this PC that pretends to be a browser could still get past this.
@@ -289,6 +292,29 @@ const server = http.createServer(async (req, res) => {
       const out = hub.postMessage(body);
       const syncRes = body.sync === false ? null : await syncPush(hub, { timeoutMs: 8000 });
       return json(res, 200, { ok: true, ...out, sync_push: syncRes });
+    }
+    if (pathname === '/api/clients' && method === 'GET') return json(res, 200, { ok: true, ...(await clientRows(hub, { checks })) });
+    const setupMatch = pathname.match(/^\/api\/setup\/([a-z-]+)\/(preview|apply|check)$/);
+    if (setupMatch && method === 'POST') {
+      assertFromDashboard(req);
+      const file = settingsFiles().find((f) => f.id === setupMatch[1]);
+      if (!file) throw new HubError('not_found', 'This app is not known.', { status: 404 });
+      if (setupMatch[2] === 'preview') return json(res, 200, { ok: true, ...preview(file), next: undefined });
+      if (setupMatch[2] === 'apply') {
+        const { sha } = await readBody(req);
+        if (typeof sha !== 'string') throw new HubError('look_first', 'Look at the change before you apply it.', { status: 400 });
+        const done = apply(hub.homeDir, file, { expectedSha: sha });
+        checks.delete(file.id);
+        return json(res, done.change_id ? 200 : 409, { ok: Boolean(done.change_id), ...done, next: undefined, ...(done.change_id ? {} : { error: done.message }) });
+      }
+      const result = await checkFile(file);
+      checks.set(file.id, result);
+      return json(res, 200, result);
+    }
+    const undoMatch = pathname.match(/^\/api\/setup\/(setup_[a-f0-9]+)\/undo$/);
+    if (undoMatch && method === 'POST') {
+      assertFromDashboard(req);
+      return json(res, 200, undo(hub.homeDir, undoMatch[1]));
     }
     if (pathname === '/api/agents' && method === 'GET') {
       const agents = await detectAvailableAgents();

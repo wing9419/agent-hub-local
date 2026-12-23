@@ -478,6 +478,24 @@ export class AgentHubDB {
         seen_at TEXT NOT NULL
       );
 
+      -- Which app is or was connected, as that app itself said when it connected (clients.mjs). Local to this device.
+      CREATE TABLE IF NOT EXISTS client_sessions (
+        id TEXT PRIMARY KEY,
+        pid INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        hub_version TEXT NOT NULL,
+        client TEXT NOT NULL DEFAULT '',
+        maybe TEXT NOT NULL DEFAULT '',
+        client_name TEXT NOT NULL DEFAULT '',
+        client_version TEXT NOT NULL DEFAULT '',
+        host TEXT NOT NULL DEFAULT '',
+        started_at TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        listed_at TEXT NOT NULL DEFAULT '',
+        used_at TEXT NOT NULL DEFAULT '',
+        ended_at TEXT NOT NULL DEFAULT ''
+      );
+
       CREATE TABLE IF NOT EXISTS hub_locks (
         name TEXT PRIMARY KEY,
         token TEXT NOT NULL,
@@ -1474,6 +1492,9 @@ export class AgentHubDB {
       else if (t.status === 'blocked') items.push({ ...base, type: 'blocked', detail: (t.blockers || []).join(' ') || t.next_action || 'An agent marked this task as blocked.' });
       else if (t.looks_abandoned) items.push({ ...base, type: 'abandoned', detail: `No updates since ${t.updated_at.slice(0, 10)}.` });
       else if (t.lease_expired) items.push({ ...base, type: 'expired_lease', detail: `${t.owner_agent || 'The agent'} stopped reporting progress.` });
+    }
+    if (!this.db.prepare("SELECT 1 FROM client_sessions WHERE client != 'check'").get() && !this.db.prepare("SELECT 1 FROM hub_windows WHERE agent != 'web-dashboard'").get()) {
+      items.push({ type: 'first_app', at: nowIso().slice(0, 10), title: 'No app is connected yet', detail: 'Open Apps to connect your first agent app.' });
     }
     return items;
   }

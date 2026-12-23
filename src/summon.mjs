@@ -131,6 +131,16 @@ export async function detectAvailableAgents() {
   };
 }
 
+// "available" only says that the program was found. Whether it is signed in and answers is known from its last call, if there was one.
+export function withLastCall(hub, agents) {
+  const last = hub.db.prepare("SELECT status, reason, finished_at FROM agent_runs WHERE target = ? AND kind != 'discussion' AND status IN ('done', 'failed') ORDER BY finished_at DESC LIMIT 1");
+  for (const [name, a] of Object.entries(agents)) {
+    const r = last.get(name);
+    a.last_call = r ? { ok: r.status === 'done', at: r.finished_at, ...(r.reason ? { reason: r.reason } : {}) } : null;
+  }
+  return agents;
+}
+
 function normalizeTarget(raw) {
   const t = String(raw || '').trim().toLowerCase();
   if (t === 'codex' || t === 'codex-cli' || t === 'openai') return 'codex';

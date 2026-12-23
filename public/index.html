@@ -24,7 +24,8 @@
   <nav role="tablist" aria-label="Sections">
     <button role="tab" id="t-tasks" aria-controls="tab-tasks" aria-selected="true" data-tab="tasks">Overview</button>
     <button role="tab" id="t-board" aria-controls="tab-board" aria-selected="false" tabindex="-1" data-tab="board">Discussions</button>
-    <button role="tab" id="t-memories" aria-controls="tab-memories" aria-selected="false" tabindex="-1" data-tab="memories">Shared memory</button>
+    <button role="tab" id="t-apps" aria-controls="tab-apps" aria-selected="false" tabindex="-1" data-tab="apps">Apps</button>
+    <button role="tab" id="t-memories" aria-controls="tab-memories" aria-selected="false" tabindex="-1" data-tab="memories">Memory</button>
     <button role="tab" id="t-projects" aria-controls="tab-projects" aria-selected="false" tabindex="-1" data-tab="projects">Projects</button>
     <button role="tab" id="t-logs" aria-controls="tab-logs" aria-selected="false" tabindex="-1" data-tab="logs">History</button>
   </nav>
@@ -181,6 +182,16 @@
       </div>
     </section>
 
+    <section id="tab-apps" role="tabpanel" aria-labelledby="t-apps" class="hidden">
+      <div class="head-row">
+        <h2>Your agent apps</h2>
+        <span class="meta" id="appsLine"></span>
+      </div>
+      <p class="meta intro">An app counts as connected only when it has loaded the hub's tools itself. Nothing here uses tokens or restarts an app.</p>
+      <div id="appsList" class="list columns"></div>
+      <div id="appsMissing" class="list gap"></div>
+    </section>
+
     <section id="tab-memories" role="tabpanel" aria-labelledby="t-memories" class="hidden">
       <h2 class="sr-only">Shared memory</h2>
       <form id="formSearch" class="search" role="search">
@@ -227,6 +238,16 @@
     <div class="actions end">
       <button id="confirmNo">Cancel</button>
       <button id="confirmYes" class="primary"></button>
+    </div>
+  </dialog>
+  <dialog id="setupBox" class="wide-box" aria-labelledby="setupTitle" aria-describedby="setupText">
+    <h2 id="setupTitle"></h2>
+    <p id="setupText"></p>
+    <pre id="setupDiff" tabindex="0"></pre>
+    <p class="meta">Only this entry is changed. A copy of the file is kept on this PC, and you can undo the change here.</p>
+    <div class="actions end">
+      <button id="setupNo">Cancel</button>
+      <button id="setupYes" class="primary">Set up</button>
     </div>
   </dialog>
   <dialog id="diffBox" class="wide-box" aria-labelledby="diffTitle">

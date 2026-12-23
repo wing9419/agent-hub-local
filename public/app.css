@@ -37,7 +37,7 @@ nav button:focus-visible { outline-offset: -3px; }
 nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 main { padding: var(--s-8) var(--edge) var(--s-48); }
 section[role="tabpanel"] { padding-top: var(--s-16); }
-section[role="tabpanel"] > h2:first-child, #attentionBox h2, .col > h2:first-child, .col > .head-row:first-child h2 { margin-top: var(--s-8); }
+section[role="tabpanel"] > h2:first-child, #attentionBox h2, .col > h2:first-child, .col > .head-row:first-child h2, section[role="tabpanel"] > .head-row:first-child h2 { margin-top: var(--s-8); }
 @media (max-width: 1199.98px) { #attentionBox:not(.hidden) + .jobs > .head-row:first-child h2 { margin-top: var(--s-32); } }
 
 /* Two areas side by side when there is room. On smaller windows they stack in the same order as in the page. */
@@ -123,9 +123,9 @@ pre { margin: var(--s-8) 0 0; overflow: auto; font-size: 12px; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: var(--s-24); max-width: 440px; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 dialog h2 { margin: 0 0 var(--s-8); }
-@media (max-width: 599px) { /* All five tabs fit on a phone. */
-  nav { gap: 0; padding: 0 var(--s-8); justify-content: space-between; }
-  nav button { padding: var(--s-8) var(--s-4); font-size: 13px; }
+@media (max-width: 599px) { /* All six tabs fit on a phone. */
+  nav { gap: 0; padding: 0 var(--s-4); justify-content: space-between; }
+  nav button { padding: var(--s-8) var(--s-4); font-size: 13px; min-width: var(--target); }
 }
 .wide-box { width: min(980px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 48px); }
 .wide-box pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -135,3 +135,9 @@ pre .del { color: var(--err); }
 #jobSetup .form { margin-top: var(--s-16); border-top: 1px solid var(--border); }
 .gap:not(:empty) { margin-bottom: var(--s-12); }
 ol { margin: var(--s-12) 0 0; padding-left: var(--s-24); }
+.intro { margin: 0 0 var(--s-12); max-width: 75ch; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-4) var(--s-12); margin: var(--s-8) 0 0; font-size: 13px; max-width: 65ch; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .facts dd { margin-bottom: var(--s-8); } }
+#setupBox pre { margin: var(--s-12) 0; }

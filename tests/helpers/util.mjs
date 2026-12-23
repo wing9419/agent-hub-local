@@ -108,3 +108,6 @@ export function runModule(code, args = []) {
 }
 
 export const srcUrl = (f) => pathToFileURL(path.join(ROOT, 'src', f)).href;
+
+// Every place where an app keeps its settings, inside a test folder. Leaving one out would let a test change the user's real settings.
+export const homeEnv = (home) => ({ USERPROFILE: home, HOME: home, LOCALAPPDATA: path.join(home, 'local'), APPDATA: path.join(home, 'roaming') });

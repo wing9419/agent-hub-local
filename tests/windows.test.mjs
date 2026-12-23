@@ -5,7 +5,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { removeDir, ROOT, tempDir, waitFor } from './helpers/util.mjs';
+import { homeEnv, removeDir, ROOT, tempDir, waitFor } from './helpers/util.mjs';
 
 test('after an update, a window with old code is shown to the user and its agent is told', async () => {
   const home = tempDir();
@@ -39,11 +39,11 @@ test('after an update, a window with old code is shown to the user and its agent
 
 test('setup connects Codex and Grok, keeps their other settings, and leaves out apps that are not there', () => {
   const home = tempDir();
-  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'roaming'), AGENT_HUB_HOME: path.join(home, 'data'), AGENT_HUB_DB_PATH: path.join(home, 'data', 'hub.db') };
-  const setup = () => execFileSync(process.execPath, [path.join(ROOT, 'setup_clients.mjs')], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const env = { ...process.env, ...homeEnv(home), AGENT_HUB_HOME: path.join(home, 'data'), AGENT_HUB_DB_PATH: path.join(home, 'data', 'hub.db') };
+  const setup = () => execFileSync(process.execPath, [path.join(ROOT, 'setup_clients.mjs'), '--yes'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const toml = path.join(home, '.grok', 'config.toml');
   try {
-    assert.match(setup(), /Codex CLI: skipped[\s\S]*Grok Build: skipped/);
+    assert.match(setup(), /Codex app \(codex\): skipped[\s\S]*Grok CLI \(grok\): skipped/);
     assert.equal(fs.existsSync(path.join(home, '.grok')), false);
     fs.mkdirSync(path.join(home, '.grok')); fs.mkdirSync(path.join(home, '.codex'));
     fs.writeFileSync(toml, 'model = "x"\n\n[mcp_servers.other]\ncommand = "o"\n');
