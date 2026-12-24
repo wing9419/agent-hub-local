@@ -59,7 +59,8 @@ Open **Apps** on the dashboard, or run `node setup_clients.mjs`. Both show the e
 | `--undo ID` or `--undo all` | Puts the settings back. |
 
 - Only the `agent-hub` entry is changed. Running setup again changes nothing. A settings file that is broken, or written in a way setup does not know, is left alone and you are told why.
-- **Undo** gives back the exact file if nothing else changed in it. If you changed other settings since then, only the `agent-hub` entry is put back. If that entry itself was changed, undo refuses and shows the difference without its values.
+- **Undo** gives back the exact file if nothing else changed in it. If you changed other settings since then, only the `agent-hub` entry is put back. If that entry itself was changed, undo refuses and shows the difference without its values. It also refuses if the settings folder was moved or replaced since setup. Changes that setup of 2.0.0 or 2.0.1 made cannot be undone by the hub: take the `agent-hub` entry out of the file yourself. On a drive that gives folders no usable number, such as some network drives, setup leaves the file alone.
+- Close the app before you set up or undo. If it saves its settings at the very same moment, that one change could be lost.
 - **Restart the app yourself after setup.** The hub never closes or restarts an app.
 - **Connected** means that the app itself started the hub and loaded its tools. An installed program, correct settings or a passed **Test settings** do not count. A closed app is shown as closed, not as failed.
 - If the hub cannot tell which app is connected, it says so and counts neither.

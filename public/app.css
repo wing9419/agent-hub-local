@@ -31,8 +31,8 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 .actions { display: flex; align-items: center; gap: var(--s-8); flex-wrap: wrap; }
 .actions.end { justify-content: flex-end; margin-top: var(--s-16); }
 .line > .actions.line:not(:first-child) { margin-top: var(--s-12); }
-nav { display: flex; gap: var(--s-4); padding: 0 calc(var(--edge) - var(--s-12)); border-bottom: 1px solid var(--border); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
-nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: var(--s-8) var(--s-12); min-height: max(40px, var(--target)); white-space: nowrap; }
+nav { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); padding: 0 calc(var(--edge) - var(--s-12)); border-bottom: 1px solid var(--border); background: var(--panel); }
+nav button { flex: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); padding: var(--s-8) var(--s-12); min-height: max(40px, var(--target)); white-space: nowrap; }
 nav button:focus-visible { outline-offset: -3px; }
 nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 main { padding: var(--s-8) var(--edge) var(--s-48); }
@@ -120,10 +120,10 @@ pre { margin: var(--s-8) 0 0; overflow: auto; font-size: 12px; }
 .toast { position: fixed; bottom: var(--s-16); right: var(--s-16); max-width: min(420px, calc(100vw - 32px)); background: #1d4ed8; color: #fff; padding: var(--s-12) var(--s-16); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); z-index: 99; }
 .toast:empty { display: none; }
 .toast.bad { background: #991b1b; }
-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: var(--s-24); max-width: 440px; }
+dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: var(--s-24); max-width: min(440px, calc(100vw - 2 * var(--s-16))); overflow-wrap: anywhere; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 dialog h2 { margin: 0 0 var(--s-8); }
-@media (max-width: 599px) { /* All six tabs fit on a phone. */
+@media (max-width: 599px) { /* All six tabs fit on a phone. With larger text they go on to a second line. */
   nav { gap: 0; padding: 0 var(--s-4); justify-content: space-between; }
   nav button { padding: var(--s-8) var(--s-4); font-size: 13px; min-width: var(--target); }
 }

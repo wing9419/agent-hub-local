@@ -59,6 +59,43 @@ export function hubEntry(agent, at = places()) {
 }
 
 const samePath = (a, b) => { const n = (p) => { const r = path.resolve(String(p)); return process.platform === 'win32' ? r.toLowerCase() : r; }; return n(a) === n(b); };
+// Tells a folder apart from another one that got its name later. Some drives, such as network or FAT drives, give no usable number. Then there is no answer.
+function folderId(dir) {
+  const s = fs.statSync(dir, { bigint: true });
+  return s.ino ? `${s.ino}${process.platform === 'win32' ? `-${s.birthtimeNs}` : ''}` : '';
+}
+// Where a settings file really is. Links are followed.
+function whereIs(p) {
+  try {
+    const real = fs.lstatSync(p, { throwIfNoEntry: false }) ? fs.realpathSync(p) : path.join(fs.realpathSync(path.dirname(p)), path.basename(p));
+    return { real, folder: folderId(path.dirname(real)) };
+  } catch { return null; }
+}
+const shortName = (p) => path.join(path.basename(path.dirname(p)), path.basename(p));
+const UNSURE = 'The drive of this settings file does not let setup tell folders apart, so an undo would not be safe. The file was left alone.';
+const samePlace = (a, b) => Boolean(a?.folder && b?.folder && a.folder === b.folder && samePath(a.real, b.real));
+function assertPlace(p, where) {
+  const now = whereIs(p);
+  if (!now) throw new HubError('folder_unknown', `${shortName(p)} or its folder cannot be found or opened now, so nothing was changed.`, { status: 409 });
+  if (!now.folder || (where && !where.folder)) throw new HubError('folder_unsure', UNSURE, { status: 409 });
+  if (!samePlace(now, where)) throw new HubError('folder_moved', `The folder of ${shortName(p)} was moved or replaced, so nothing was changed. If you do not want Agent Hub there, take the agent-hub entry out of the file yourself.`, { status: 409 });
+}
+// Keeps a file open in the settings folder while something is done there. Windows then refuses to rename or replace the folder.
+// A program can still copy the folder and delete it, so the place is also checked before anything counts as done.
+function inFolder(p, where, fn) {
+  assertPlace(p, where);
+  const hold = `${where.real}.agent-hub-${crypto.randomBytes(4).toString('hex')}.tmp`;
+  let fd;
+  try { fd = fs.openSync(hold, 'wx', 0o600); } catch {
+    assertPlace(p, where);
+    throw new HubError('protected', `Nothing can be written in the folder of ${shortName(p)}, so it was left alone.`, { status: 409 });
+  }
+  try { assertPlace(p, where); return fn(); } catch (err) {
+    if (!err.extra?.where_now) assertPlace(p, where); // A folder that went away explains every other error, unless the error says where the file is now.
+    throw err;
+  } finally { fs.closeSync(fd); fs.rmSync(hold, { force: true }); }
+}
+
 export function readFile(file) {
   if (!fs.existsSync(file.path)) return { bytes: null, text: '' };
   const bytes = fs.readFileSync(file.path);
@@ -135,6 +172,8 @@ export function preview(file, at = places()) {
   if (now.state === 'ok') return { ...base, action: 'none', message: 'Already set up.' };
   if (now.state === 'off') return { ...base, action: 'skip', message: 'Agent Hub is switched off in this app. Switch it on there.' };
   if (['malformed', 'unusual'].includes(now.state)) return { ...base, action: 'refuse', message: `${now.message} The file was left alone.` };
+  const where = whereIs(file.path);
+  if (!where?.folder) return { ...base, action: 'refuse', message: where ? UNSURE : 'Setup cannot tell where this settings file really is, so it was left alone.' };
   const { bytes, text } = readFile(file);
   if (bytes !== null && isProtected(file.path)) return { ...base, action: 'refuse', message: PROTECTED };
   const want = hubEntry(file.agent, at);
@@ -153,40 +192,73 @@ const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 function assertWritable(p) { if (fs.existsSync(p) && isProtected(p)) throw new HubError('protected', PROTECTED, { status: 409 }); }
 
 // Gives a finished file its name, but never takes the place of a file that is already there.
-function placeNew(from, to) {
+function placeNew(from, to, folder = '') {
   try { fs.linkSync(from, to); } catch (err) {
     if (err.code === 'EEXIST') throw err;
-    try { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); } catch (e) { // Some drives have no hard links.
-      if (e.code !== 'EEXIST') fs.rmSync(to, { force: true }); // Half a file is worse than none.
-      throw e;
+    const data = fs.readFileSync(from); // Some drives have no hard links.
+    const fd = fs.openSync(to, 'wx', 0o600);
+    const mine = fs.fstatSync(fd, { bigint: true }).ino;
+    try {
+      if (folder && folderId(path.dirname(to)) !== folder) throw Object.assign(new Error('The folder was replaced.'), { code: 'ENOENT' });
+      fs.writeFileSync(fd, data); fs.closeSync(fd);
+    } catch (e) {
+      try { fs.closeSync(fd); } catch { /* It is closed already. */ }
+      // Half a file is taken away again, but only if this name still leads to the file made here.
+      const now = (() => { try { return fs.lstatSync(to, { bigint: true }).ino; } catch { return null; } })();
+      if (mine && now === mine) { fs.rmSync(to, { force: true }); throw e; }
+      throw new HubError('folder_moved', `The settings folder was moved away while ${path.basename(to)} was written. In the moved folder this file may be incomplete.`, { status: 409, where_now: 'moved' });
     }
   }
 }
 
+// Gives a file that was moved aside its name back. It is not read for this, and never takes the place of another file.
+function putBack(aside, real) {
+  try { fs.linkSync(aside, real); } catch (err) {
+    if (err.code === 'EEXIST') throw err;
+    const fd = fs.openSync(real, 'wx', 0o600); // Keeps the name free on drives without hard links. Fails if there is a file already.
+    const mine = fs.fstatSync(fd, { bigint: true }).ino;
+    fs.closeSync(fd);
+    const stillEmpty = () => { try { const s = fs.lstatSync(real, { bigint: true }); return s.ino === mine && s.size === 0n; } catch { return false; } };
+    try {
+      if (!stillEmpty()) throw Object.assign(new Error('Another program made this file just now.'), { code: 'EEXIST' });
+      fs.renameSync(aside, real);
+    } catch (e) { if (stillEmpty()) fs.rmSync(real, { force: true }); throw e; }
+    return;
+  }
+  try { fs.rmSync(aside, { force: true }); } catch { /* The file has its name back. Only a second name for it is left. */ }
+}
+
 // Takes a file away only if it holds what is expected. It is moved aside first, so nobody can change it between the check and the deletion.
-function removeSafely(target, expected) {
+function removeSafely(target, expected, where) {
   assertWritable(target);
-  const real = fs.realpathSync(target);
+  assertPlace(target, where);
+  const { real } = where;
   const aside = `${real}.agent-hub-${crypto.randomBytes(4).toString('hex')}.tmp`;
   try { fs.renameSync(real, aside); } catch (err) {
-    if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+    if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err; // inFolder() explains it if the folder is gone.
     throw new HubError('in_use', 'Another program is using the settings file, so it was left alone. Close the app and try again.', { status: 409 });
   }
+  const sameFolder = () => { try { return folderId(path.dirname(real)) === where.folder; } catch { return false; } };
   let problem = new HubError('changed', 'The file was changed by another program just now, so nothing was undone. Try again.', { status: 409 });
-  try { if (fs.readFileSync(aside).equals(expected)) { fs.rmSync(aside); return; } } catch {
+  try { if (fs.readFileSync(aside).equals(expected) && sameFolder()) { fs.rmSync(aside); return; } } catch {
     problem = new HubError('in_use', 'Another program is using the settings file, so nothing was undone. Close the app and try again.', { status: 409 });
   }
-  try { placeNew(aside, real); } catch {
-    throw new HubError('changed', `The settings file could not be put back. It is kept as ${aside}.`, { status: 409 });
+  const lost = !sameFolder();
+  // What was moved aside gets its name back, also if it turned out to be a file of another folder that is here now.
+  for (let n = 0; ; n += 1) {
+    try { putBack(aside, real); break; } catch (err) {
+      const here = fs.existsSync(aside);
+      if (here && n < 7 && ['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) { pause(100); continue; }
+      throw new HubError('changed', here ? `The settings file could not be put back. It is kept as ${aside}.` : `The settings folder was moved away in the middle of the undo. In the moved folder, ${path.basename(real)} is now called ${path.basename(aside)}. Give it its old name back.`, { status: 409, where_now: here ? 'aside' : 'moved' });
+    }
   }
-  fs.rmSync(aside, { force: true });
-  throw problem;
+  throw lost ? new HubError('folder_moved', `The folder of ${shortName(target)} was moved or replaced in the middle of the undo, so nothing was undone.`, { status: 409 }) : problem;
 }
 
 // The new file is written next to the old one and then takes its place in one step. The old file is never written over, so it cannot be left half written.
-function writeSafely(target, data, expected) {
+function writeSafely(target, data, expected, where) {
   assertWritable(target);
-  const real = fs.existsSync(target) ? fs.realpathSync(target) : target; // Keeps a link a link.
+  const { real } = where; // Keeps a link a link.
   const tmp = `${real}.agent-hub-${crypto.randomBytes(4).toString('hex')}.tmp`;
   const same = () => (expected === null ? !fs.existsSync(real) : fs.existsSync(real) && fs.readFileSync(real).equals(expected));
   try {
@@ -194,8 +266,10 @@ function writeSafely(target, data, expected) {
     if (!fs.readFileSync(tmp).equals(Buffer.from(data))) throw new HubError('not_written', 'The file could not be written, so it was left alone.', { status: 500 });
     for (let n = 0; ; n += 1) {
       if (!same()) throw new HubError('changed', 'The file was changed by another program just now. Look at the changes again.', { status: 409 });
-      try { if (expected === null) placeNew(tmp, real); else fs.renameSync(tmp, real); return; } catch (err) {
+      assertPlace(target, where);
+      try { if (expected === null) placeNew(tmp, real, where.folder); else fs.renameSync(tmp, real); return; } catch (err) {
         if (err.code === 'EEXIST') continue; // Another program made the file just now, which same() tells the user.
+        if (err.code === 'ENOENT') assertPlace(target, where);
         if (!['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
         if (n === 7) throw new HubError('in_use', 'Another program is using the settings file, so it was left alone. Close the app and try again.', { status: 409 });
         pause(100);
@@ -229,8 +303,13 @@ export function changes(homeDir) {
 export const lastChange = (homeDir, fileId) => changes(homeDir).filter((c) => c.file === fileId && !c.undone_at).at(-1) || null;
 
 export function apply(homeDir, file, { expectedSha, at = places() } = {}) {
-  const plan = preview(file, at);
+  const where = whereIs(file.path); // First of all, so that everything below is about this folder.
+  let plan;
+  try { plan = preview(file, at); } catch (err) { assertPlace(file.path, where); throw err; }
   if (!['create', 'add', 'update'].includes(plan.action)) return plan;
+  return inFolder(file.path, where, () => applyHere(homeDir, file, plan, where, expectedSha));
+}
+function applyHere(homeDir, file, plan, where, expectedSha) {
   if (expectedSha !== undefined && expectedSha !== plan.sha) throw new HubError('changed', 'The file changed since you looked at it. Look at the changes again.', { status: 409 });
   const { bytes, text } = readFile(file);
   if ((bytes === null ? '' : sha(bytes)) !== plan.sha) throw new HubError('changed', 'The file changed since you looked at it. Look at the changes again.', { status: 409 });
@@ -238,14 +317,15 @@ export function apply(homeDir, file, { expectedSha, at = places() } = {}) {
   const id = `setup_${crypto.randomBytes(6).toString('hex')}`;
   // The copy can hold secrets of other servers. It stays in the hub's own folder and is never synced or shown.
   if (bytes !== null) fs.writeFileSync(path.join(logDir(homeDir), `${id}.bak`), bytes, { mode: 0o600 });
-  const rec = { id, seq: changes(homeDir).length, file: file.id, path: file.path, action: plan.action, at: nowIso(), after_sha: sha(plan.next), before_sha: bytes === null ? '' : sha(bytes), before_raw: bytes === null ? null : rawEntry(file.kind, text), after_entry: readEntry(file.kind, plan.next), after_text: entryText(file.kind, plan.next) };
+  const rec = { id, seq: changes(homeDir).length, file: file.id, path: file.path, where, action: plan.action, at: nowIso(), after_sha: sha(plan.next), before_sha: bytes === null ? '' : sha(bytes), before_raw: bytes === null ? null : rawEntry(file.kind, text), after_entry: readEntry(file.kind, plan.next), after_text: entryText(file.kind, plan.next) };
   saveRecord(homeDir, rec); // Before the file, so a crash in between can still be undone.
-  try { writeSafely(file.path, plan.next, bytes); } catch (err) {
+  try { writeSafely(file.path, plan.next, bytes, where); } catch (err) {
     // The hub's own refusals happen before the file is touched. After any other error the copy stays, unless the file is certainly as it was.
     const left = (() => { try { return bytes === null ? !fs.existsSync(file.path) : fs.readFileSync(file.path).equals(bytes); } catch { return false; } })();
     if (left || err instanceof HubError) for (const ext of ['json', 'bak']) fs.rmSync(path.join(logDir(homeDir), `${id}.${ext}`), { force: true });
     throw err;
   }
+  if (!samePlace(whereIs(file.path), where)) throw new HubError('folder_moved', `The folder of ${shortName(file.path)} was moved or replaced during setup. The agent-hub entry is in the moved folder. Look at the folder, then set up again.`, { status: 409, where_now: 'moved' });
   return { ...plan, next: undefined, change_id: id, message: 'Set up. Restart the app to connect it.' };
 }
 
@@ -258,20 +338,26 @@ export function undo(homeDir, changeId, files = settingsFiles()) {
   if (rec.undone_at) throw new HubError('already_undone', 'This was already undone.', { status: 409 });
   if (lastChange(homeDir, rec.file).id !== rec.id) throw new HubError('not_last', 'Undo the newer change to this file first.', { status: 409 });
   if (!samePath(file.path, rec.path)) throw new HubError('moved', 'The app now uses another settings file.', { status: 409 });
+  if (!rec.where) throw new HubError('old_record', 'Agent Hub 2.0.1 or older made this change and did not note its exact folder, so nothing was undone. If you do not want Agent Hub there, take the agent-hub entry out of the file yourself.', { status: 409 });
+  return inFolder(file.path, rec.where, () => undoHere(homeDir, file, rec));
+}
+function undoHere(homeDir, file, rec) {
+  const note = () => saveRecord(homeDir, { ...rec, undone_at: nowIso() });
   let now;
   try { now = readFile(file); } catch { throw new HubError('malformed', 'The settings file cannot be read now, so it was left alone.', { status: 409 }); }
   if ((now.bytes === null ? '' : sha(now.bytes)) === rec.before_sha) {
-    saveRecord(homeDir, { ...rec, undone_at: nowIso() });
+    assertPlace(file.path, rec.where);
+    note();
     return { ok: true, file: rec.file, how: 'exact', message: 'The settings file is already as it was before.' };
   }
   if (now.bytes === null) throw new HubError('gone', 'The settings file is not there any more, so there is nothing to undo.', { status: 409 });
   let how = 'exact';
   if (sha(now.bytes) === rec.after_sha) {
-    if (rec.before_sha === '') removeSafely(file.path, now.bytes);
+    if (rec.before_sha === '') removeSafely(file.path, now.bytes, rec.where);
     else {
       const copy = (() => { try { return fs.readFileSync(path.join(logDir(homeDir), `${rec.id}.bak`)); } catch { return null; } })();
       if (!copy || sha(copy) !== rec.before_sha) throw new HubError('damaged', 'The copy of the old file is missing or damaged, so nothing was undone.', { status: 409 });
-      writeSafely(file.path, copy, now.bytes);
+      writeSafely(file.path, copy, now.bytes, rec.where);
     }
   } else {
     let next;
@@ -285,9 +371,10 @@ export function undo(homeDir, changeId, files = settingsFiles()) {
       if (err instanceof ConfigError) throw new HubError(err.code, `${err.message} The file was left alone.`, { status: 409 });
       throw err;
     }
-    writeSafely(file.path, next, now.bytes);
+    writeSafely(file.path, next, now.bytes, rec.where);
     how = 'entry';
   }
-  saveRecord(homeDir, { ...rec, undone_at: nowIso() });
+  note();
+  if (!samePlace(whereIs(file.path), rec.where)) return { ok: true, file: rec.file, how: 'moved', message: `The settings file was put back, but its folder was moved or replaced at the same time. Check ${shortName(file.path)} yourself.` };
   return { ok: true, file: rec.file, how, message: how === 'exact' ? 'The settings file is exactly as it was before.' : 'Only the Agent Hub entry was put back. Your other changes were kept.' };
 }

@@ -163,6 +163,7 @@ test('a run left behind by a closed hub is marked interrupted once, and its save
     let out = '';
     child.stdout.on('data', (c) => { out += c; });
     await waitFor(() => out.includes('second'), { label: 'second turn' });
+    await waitFor(() => hub.db.prepare("SELECT 1 FROM agent_runs WHERE target = 'codex' AND status = 'done'").get(), { label: 'the first answer to be saved' }); // Both turns run at the same time.
     assert.equal(sweepInterruptedRuns(hub).length, 0, 'a live run is left alone');
     const gone = new Promise((r) => child.once('exit', r));
     child.kill();

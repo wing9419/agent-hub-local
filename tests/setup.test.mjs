@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -186,6 +187,206 @@ test('a file that another program makes or changes at the last moment is kept', 
   try { assert.throws(() => undo(hub, id, files), { code: 'in_use' }); } finally { fs.readFileSync = read; }
   assert.deepEqual(fs.readdirSync(path.dirname(target)), ['mcp.json'], 'the file has its own name again');
   assert.equal(undo(hub, id, files).how, 'exact');
+}));
+
+// PowerShell's Move-Item can move a folder although a file in it is open.
+const renameFolder = fs.renameSync;
+function moveItem(from, to) {
+  if (process.platform !== 'win32') return renameFolder(from, to);
+  const done = spawnSync('powershell', ['-NoProfile', '-Command', 'Move-Item -LiteralPath $env:MOVE_FROM $env:MOVE_TO -ErrorAction Stop'], { env: { ...process.env, MOVE_FROM: from, MOVE_TO: to }, encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+}
+
+test('undo leaves everything alone when the settings folder was moved or replaced', () => lab(({ home, hub, file, at, put, get, files }) => {
+  const p = (...x) => path.join(home, ...x); const type = process.platform === 'win32' ? 'junction' : 'dir';
+  const read = (...x) => fs.readFileSync(p(...x), 'utf8'); const target = file('cursor').path;
+  const refused = (id, code = 'folder_moved') => assert.throws(() => undo(hub, id, files), { code });
+  for (const before of [null, JSONS.oldEntry]) { // A file that setup made, and one that was there already.
+    if (before !== null) put('cursor', before);
+    const id = apply(hub, file('cursor'), { at }).change_id; const now = get('cursor');
+    fs.mkdirSync(p('separate')); fs.copyFileSync(target, p('separate', 'mcp.json'));
+    fs.renameSync(p('.cursor'), p('original'));
+    refused(id, 'folder_unknown');
+    fs.symlinkSync(p('separate'), p('.cursor'), type);
+    refused(id);
+    assert.deepEqual([read('separate', 'mcp.json'), read('original', 'mcp.json')], [now, now], 'both files are still there');
+    fs.writeFileSync(p('separate', 'mcp.json'), now.replace(/\}\s*$/, ',"more":1}')); // Would only take our entry out.
+    refused(id);
+    fs.rmSync(p('separate', 'mcp.json')); // Looks as if there had never been a file.
+    refused(id);
+    fs.unlinkSync(p('.cursor')); fs.mkdirSync(p('.cursor')); put('cursor', now); // A new folder with the same name.
+    refused(id);
+    assert.equal(get('cursor'), now);
+    fs.rmSync(p('.cursor'), { recursive: true }); fs.renameSync(p('original'), p('.cursor')); fs.rmdirSync(p('separate'));
+    assert.equal(lastChange(hub, 'cursor').id, id);
+    assert.equal(undo(hub, id, files).how, 'exact', 'with the right folder back, undo works');
+    assert.equal(get('cursor'), before);
+  }
+  fs.rmSync(target);
+
+  // The folder is swapped in the middle of an undo. Either Windows does not allow it, or undo notices it.
+  const real = { openSync: fs.openSync, readFileSync: fs.readFileSync, renameSync: fs.renameSync };
+  const moments = {
+    'before the folder is held': ['openSync', (a) => String(a).endsWith('.tmp'), 'refused'],
+    'after the file was read': ['readFileSync', (a) => a === target, 'held'],
+    'after the file was moved aside': ['renameSync', (a, b) => String(b).endsWith('.tmp') && path.basename(String(a)) === 'mcp.json', 'held'],
+  };
+  for (const empty of [true, false]) for (const [when, [name, hit, result]] of Object.entries(moments)) {
+    const id = apply(hub, file('cursor'), { at }).change_id; const now = get('cursor'); let swap = '';
+    fs[name] = (...a) => {
+      const now2 = hit(...a) && !swap; const out = name === 'openSync' ? null : real[name](...a);
+      if (now2) try { swap = 'tried'; real.renameSync(p('.cursor'), p('original')); fs.mkdirSync(p('.cursor')); if (!empty) fs.writeFileSync(target, now); swap = 'done'; } catch (e) { swap = e.code; }
+      return name === 'openSync' ? real[name](...a) : out;
+    };
+    let answer; try { answer = undo(hub, id, files).how; } catch (e) { answer = e.code; } finally { fs[name] = real[name]; }
+    if (swap === 'done') {
+      assert.equal(answer, name === 'renameSync' ? 'changed' : 'folder_moved', when);
+      if (!empty) assert.equal(get('cursor'), now, `${when}: the other file is still there`);
+      assert.equal(lastChange(hub, 'cursor').id, id, 'it does not count as undone');
+      fs.rmSync(p('.cursor'), { recursive: true }); fs.renameSync(p('original'), p('.cursor'));
+    } else assert.deepEqual([swap, answer, get('cursor')], ['EPERM', 'exact', null], when);
+    if (process.platform === 'win32') assert.equal(swap === 'done', result === 'refused', when);
+    fs.rmSync(p('.cursor'), { recursive: true }); fs.mkdirSync(p('.cursor'));
+  }
+
+  const moveAway = () => moveItem(p('.cursor'), p('original'));
+  for (const theirs of [null, '{"theirs":1}']) {
+    const id = apply(hub, file('cursor'), { at }).change_id; const now = get('cursor'); let swapped = false;
+    fs.renameSync = (a, b) => {
+      real.renameSync(a, b);
+      if (swapped || !String(b).endsWith('.tmp')) return;
+      swapped = true; moveAway(); fs.mkdirSync(p('.cursor')); if (theirs) put('cursor', theirs);
+    };
+    try { assert.throws(() => undo(hub, id, files), (e) => e.code === 'changed' && /is now called mcp\.json\.agent-hub-/.test(e.message)); } finally { fs.renameSync = real.renameSync; }
+    assert.equal(get('cursor'), theirs, 'the file in the new folder is not touched');
+    assert.ok(fs.readdirSync(p('original')).some((f) => f.startsWith('mcp.json.') && read('original', f) === now), 'and ours is where the message says');
+    fs.rmSync(p('original'), { recursive: true }); fs.rmSync(p('.cursor'), { recursive: true }); fs.mkdirSync(p('.cursor'));
+  }
+
+  // The same right before the file is moved aside: a file of the new folder keeps its name, and a missing one gives a clear answer.
+  for (const [theirs, folder, code] of [['{"theirs":1}', true, 'folder_moved'], [null, true, 'folder_moved'], [null, false, 'folder_unknown']]) {
+    const id = apply(hub, file('cursor'), { at }).change_id; const now = get('cursor'); let swapped = false; let busy = 2;
+    fs.renameSync = (a, b) => {
+      if (!swapped && String(b).endsWith('.tmp')) { swapped = true; moveAway(); if (folder) fs.mkdirSync(p('.cursor')); if (theirs) put('cursor', theirs); }
+      return real.renameSync(a, b);
+    };
+    const link = fs.linkSync; fs.linkSync = (a, b) => { if (busy) { busy -= 1; throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } return link(a, b); };
+    const open = fs.openSync; fs.openSync = (f, ...a) => { if (busy && f === target && a[0] === 'wx') throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return open(f, ...a); };
+    try { refused(id, code); } finally { fs.renameSync = real.renameSync; fs.linkSync = link; fs.openSync = open; }
+    assert.deepEqual([get('cursor'), read('original', 'mcp.json')], [theirs, now]);
+    if (folder) assert.deepEqual(fs.readdirSync(p('.cursor')), theirs ? ['mcp.json'] : []);
+    fs.rmSync(p('original'), { recursive: true }); fs.rmSync(p('.cursor'), { recursive: true, force: true }); fs.mkdirSync(p('.cursor'));
+  }
+
+  // A drive without hard links that is full, while the folder is replaced: only a file made here is taken away again.
+  const full = (act, swap) => {
+    const [link, write] = [fs.linkSync, fs.writeFileSync]; let hit = false;
+    fs.linkSync = () => { throw Object.assign(new Error('no links'), { code: 'ENOTSUP' }); };
+    fs.writeFileSync = (f, ...a) => {
+      if (typeof f !== 'number' || hit) return write(f, ...a);
+      hit = true; write(f, '{'); if (swap) { moveAway(); fs.mkdirSync(p('.cursor')); write(target, '{"theirs":1}'); }
+      throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+    };
+    try { act(); } finally { fs.linkSync = link; fs.writeFileSync = write; }
+    assert.ok(hit);
+  };
+  const clean = () => { for (const d of ['original', '.cursor']) fs.rmSync(p(d), { recursive: true, force: true }); fs.mkdirSync(p('.cursor')); };
+  full(() => assert.throws(() => apply(hub, file('cursor'), { at }), { code: 'ENOSPC' }), false);
+  assert.deepEqual([get('cursor'), fs.readdirSync(p('.cursor'))], [null, []], 'half a file is not left behind');
+  full(() => assert.throws(() => apply(hub, file('cursor'), { at }), { code: 'folder_moved' }), true);
+  assert.equal(get('cursor'), '{"theirs":1}'); clean();
+  // The file cannot be read after it was moved aside, on a drive with and without hard links. It gets its name back without being read.
+  for (const links of [true, false]) for (const other of [false, true]) {
+    const id = apply(hub, file('cursor'), { at }).change_id; const ours = get('cursor'); const link = fs.linkSync;
+    fs.linkSync = (a, b) => { if (!links) throw Object.assign(new Error('no links'), { code: 'EPERM' }); return link(a, b); };
+    fs.readFileSync = (f, ...a) => {
+      if (!String(f).endsWith('.tmp') || !String(f).includes('mcp.json')) return real.readFileSync(f, ...a);
+      if (other) fs.writeFileSync(target, '{"theirs":1}'); // Another program makes a new file in the meantime.
+      throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    };
+    let said; try { undo(hub, id, files); } catch (e) { said = e; } finally { fs.linkSync = link; fs.readFileSync = real.readFileSync; }
+    assert.equal(said.code, other ? 'changed' : 'in_use');
+    assert.equal(get('cursor'), other ? '{"theirs":1}' : ours);
+    if (other) assert.equal(fs.readFileSync(said.message.match(/kept as (.+)\.$/)[1], 'utf8'), ours, 'the message says where the file is');
+    else assert.deepEqual([fs.readdirSync(p('.cursor')), undo(hub, id, files).how], [['mcp.json'], 'exact']);
+    clean();
+  }
+
+  // A drive that gives folders no number: neither setup nor undo guesses.
+  const id = apply(hub, file('cursor'), { at }).change_id; const stat = fs.statSync; const was = get('cursor');
+  fs.statSync = (f, o) => { const s = stat(f, o); if (o?.bigint) s.ino = 0n; return s; };
+  try {
+    refused(id, 'folder_unsure');
+    put('grok', 'a = 1\n'); assert.equal(preview(file('grok'), at).action, 'refuse'); assert.equal(apply(hub, file('grok'), { at }).action, 'refuse');
+  } finally { fs.statSync = stat; }
+  assert.deepEqual([get('cursor'), get('grok')], [was, 'a = 1\n']);
+  undo(hub, id, files); fs.mkdirSync(p('separate'));
+
+  // A folder that is a link from the start works, as long as it leads to the same place.
+  fs.rmdirSync(p('.cursor')); fs.symlinkSync(p('separate'), p('.cursor'), type);
+  const linked = apply(hub, file('cursor'), { at }).change_id;
+  assert.equal(undo(hub, linked, files).how, 'exact');
+  assert.deepEqual(fs.readdirSync(p('separate')), []);
+
+  // Records of 2.0.0 and 2.0.1 do not say which folder it was.
+  const old = apply(hub, file('cursor'), { at }).change_id; const f = p('hub', 'setup', `${old}.json`);
+  const { where, check, ...rec } = JSON.parse(fs.readFileSync(f, 'utf8'));
+  fs.writeFileSync(f, JSON.stringify({ ...rec, check: createHash('sha256').update(JSON.stringify(rec)).digest('hex') }));
+  refused(old, 'old_record'); assert.ok(get('cursor'));
+}));
+
+test('a settings folder that is swapped at any step never costs a file or gives a wrong answer', () => lab(({ home, hub, file, at, put, get, files }) => {
+  const p = (...x) => path.join(home, ...x); const target = file('cursor').path; const names = ['lstatSync', 'statSync', 'fstatSync', 'realpathSync', 'openSync', 'readFileSync', 'writeFileSync', 'renameSync', 'linkSync', 'rmSync', 'existsSync', 'accessSync', 'closeSync'];
+  const real = Object.fromEntries(names.map((n) => [n, fs[n]])); const raw = (f) => { try { return real.readFileSync(f, 'utf8'); } catch { return null; } };
+  const before = JSONS.oldEntry; const edited = (s) => s.replace('"y"', '"later"');
+  const acts = { 'setup, new file': [null, false], 'setup, old file': [before, false], 'undo, new file': [null, true], 'undo, old file': [before, true], 'undo, only our entry': [before, true, edited] };
+  const spare = p('spare'); let swaps = 0; let moved = 0;
+  // Runs one action and swaps the folder before its step number at. The hold is opened elsewhere here, as if Windows let the folder go.
+  const run = (act, step, there, links) => {
+    fs.rmSync(p('.cursor'), { recursive: true, force: true }); fs.rmSync(p('original'), { recursive: true, force: true }); fs.rmSync(path.join(hub, 'setup'), { recursive: true, force: true }); fs.mkdirSync(p('.cursor'));
+    const [first, isUndo, change] = acts[act]; if (first !== null) put('cursor', first);
+    const id = isUndo ? apply(hub, file('cursor'), { at }).change_id : ''; if (change) put('cursor', change(get('cursor')));
+    const start = get('cursor'); const theirs = there === 'same' ? start ?? '{}' : there === 'other' ? '{"theirs":1}' : null;
+    let [n, depth, swapped, lastCheck] = [0, 0, -1, -1]; let out;
+    for (const name of names) fs[name] = (...a) => {
+      if (depth) return real[name](...a);
+      depth += 1;
+      try {
+        if (n === step) { swapped = n; try { real.renameSync(p('.cursor'), p('original')); } catch { moveItem(p('.cursor'), p('original')); moved += 1; } if (there !== 'gone') fs.mkdirSync(p('.cursor')); if (theirs !== null) real.writeFileSync(target, theirs); }
+        n += 1;
+        if (name === 'statSync' && a[1]?.bigint) lastCheck = n;
+        if (name === 'linkSync' && !links) throw Object.assign(new Error('no links'), { code: 'ENOTSUP' });
+        if (name === 'openSync' && a[1] === 'wx' && String(a[0]).endsWith('.tmp')) { real.closeSync(real.openSync(...a)); return real.openSync(spare, 'w'); }
+        return real[name](...a);
+      } finally { depth -= 1; }
+    };
+    try { out = isUndo ? undo(hub, id, files) : apply(hub, file('cursor'), { at }); } catch (e) { out = e; } finally { Object.assign(fs, real); }
+    if (swapped < 0) return false;
+    swaps += 1;
+    const say = `${act}, step ${step}, ${there}, ${links ? 'links' : 'no links'}: ${out.code || out.how || out.action} ${out.message}`;
+    const inOld = raw(p('original', 'mcp.json'));
+    if (!isUndo && out.change_id && inOld === start && raw(target) !== theirs) { // Swapped before setup began: it uses the folder that is here now.
+      assert.ok(readEntry('json', raw(target)), say); undo(hub, out.change_id, files); assert.equal(raw(target), theirs, say);
+      return true;
+    }
+    assert.equal(raw(target), theirs, `the file in the new folder is not touched. ${say}`);
+    if (out instanceof Error) {
+      assert.ok(['folder_moved', 'folder_unknown'].includes(out.code) || (out.code === 'changed' && out.extra?.where_now), say);
+      if (/nothing was/.test(out.message)) assert.equal(inOld, start, say);
+      else if (/is now called (\S+)\./.test(out.message)) assert.equal(raw(p('original', out.message.match(/is now called (\S+)\. Give/)[1])), start, say);
+      else assert.match(out.message, /in the moved folder/i, say);
+      if (isUndo) assert.equal(lastChange(hub, 'cursor')?.id, id, `it does not count as undone. ${say}`);
+    } else if (['create', 'add', 'update'].includes(out.action) || out.how) {
+      if (out.how !== 'moved') assert.ok(swapped >= lastCheck, `the last look at the folder was before the swap. ${say}`);
+      if (isUndo) assert.equal(inOld, change ? edited(before) : first, say);
+      else assert.ok(readEntry('json', inOld), say);
+    } else assert.equal(inOld, start, say);
+    return true;
+  };
+  // Hard links are only used when a new file is made or put back.
+  for (const act of Object.keys(acts)) for (const links of /new file/.test(act) ? [true, false] : [true]) for (const there of ['gone', 'empty', 'same', 'other']) for (let step = 0; run(act, step, there, links); step += 1) assert.ok(step < 500);
+  assert.ok(swaps > 500, `${swaps} swaps`); if (process.platform === 'win32') assert.ok(moved > 0);
+  if (process.env.SHOW_SWAPS) console.log(`swaps ${swaps}, with Move-Item ${moved}`);
 }));
 
 test('damaged copies and records are never used, and a file that cannot be written keeps everything', () => lab(({ hub, file, at, put, get, files }) => {
